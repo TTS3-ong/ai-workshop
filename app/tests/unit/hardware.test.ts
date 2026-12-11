@@ -7,7 +7,7 @@ const fake = (code: number, output: string): CommandRunner & { calls: string[][]
   const run = (async (cmd: string, args: string[]) => {
     calls.push([cmd, ...args]);
     return { code, output };
-  }) as CommandRunner & { calls: string[][] };
+  }) as unknown as CommandRunner & { calls: string[][] };
   run.calls = calls;
   return run;
 };
