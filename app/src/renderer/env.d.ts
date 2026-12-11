@@ -1,1 +1,8 @@
-declare module '*.css';
+import type { AiwApi } from '../shared/types';
+
+
+declare global {
+  interface Window {
+    aiw: AiwApi;
+  }
+}

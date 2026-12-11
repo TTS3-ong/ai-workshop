@@ -23,6 +23,18 @@ export function loadView(win: BrowserWindow, view: 'launcher' | 'workshop'): Pro
   return win.loadFile(join(__dirname, '../renderer/index.html'), { hash: `/${view}` });
 }
 
+/** End-to-end test hooks, reachable from Playwright's app.evaluate(). Only with AIW_E2E=1 in development. */
+interface TestHooks {
+  nextChosenFolder: string | null;
+  enginePid: () => number | undefined;
+  shutdown: () => Promise<void>;
+}
+const testHooks: TestHooks | null =
+  process.env.AIW_E2E === '1' && !app.isPackaged
+    ? { nextChosenFolder: null, enginePid: () => undefined, shutdown: async () => {} }
+    : null;
+if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
+
 let launcher: BrowserWindow | null = null;
 let workshop: BrowserWindow | null = null;
 
@@ -83,6 +95,11 @@ app.whenReady().then(async () => {
     engineFactory: (o) => new EngineProcess(o),
     installerFactory: (d) => new Installer(d),
     chooseFolder: async () => {
+      if (testHooks && testHooks.nextChosenFolder !== null) {
+        const f = testHooks.nextChosenFolder;
+        testHooks.nextChosenFolder = null;
+        return f;
+      }
       const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
@@ -90,6 +107,10 @@ app.whenReady().then(async () => {
     broadcast,
   });
   registerIpc(handlers);
+  if (testHooks) {
+    testHooks.enginePid = () => handlers.enginePid();
+    testHooks.shutdown = () => handlers.shutdown();
+  }
   launcher = createLauncherWindow();
   void handlers.startEngineIfInstalled();
 });
