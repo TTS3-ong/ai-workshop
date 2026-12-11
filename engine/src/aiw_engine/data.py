@@ -1,0 +1,84 @@
+"""Training data: load text, turn it into token ids, and cut it into batches."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .tokenizers import Tokenizer
+
+ASSETS = Path(__file__).parent / "assets"
+
+BUILTIN_DATASETS: dict[str, Path] = {
+    "shakespeare": ASSETS / "tinyshakespeare.txt",
+}
+
+
+class DataError(Exception):
+    """A problem with the user's data. The message is shown to the user."""
+
+
+def _read_txt(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise DataError(
+            f"'{path.name}' is not valid UTF-8 text. Save it as UTF-8 (plain text) and try again."
+        ) from None
+
+
+def load_text(source: str) -> str:
+    """Load a built-in dataset by key, a .txt file, or a folder of .txt files."""
+    if source in BUILTIN_DATASETS:
+        return _read_txt(BUILTIN_DATASETS[source])
+
+    path = Path(source).expanduser()
+    if not path.exists():
+        raise DataError(f"Data source not found: {source}")
+
+    if path.is_dir():
+        files = sorted(p for p in path.rglob("*.txt") if p.is_file())
+        if not files:
+            raise DataError(f"The folder '{path}' contains no .txt files.")
+        text = "\n".join(_read_txt(p) for p in files)
+    else:
+        text = _read_txt(path)
+
+    if not text.strip():
+        raise DataError(f"'{path.name}' is empty. Add some text to it first.")
+    return text
+
+
+def prepare(
+    text: str, tok: Tokenizer, block_size: int, val_fraction: float = 0.1
+) -> tuple[np.ndarray, np.ndarray]:
+    """Tokenize the text and split it into training and validation parts.
+
+    The validation part is never trained on; it shows whether the model really
+    learned the language or just memorized its training text.
+    """
+    ids = np.asarray(tok.encode(text), dtype=np.uint32)
+    n_val = int(len(ids) * val_fraction)
+    train, val = ids[: len(ids) - n_val], ids[len(ids) - n_val :]
+    need = block_size + 1
+    if len(train) <= need or len(val) <= need:
+        raise DataError(
+            f"The text is too short: it has {len(ids)} tokens, but this model needs at least "
+            f"{int(need / val_fraction) + need} tokens (context length {block_size}). "
+            "Add more text or choose a smaller context length."
+        )
+    return train, val
+
+
+def get_batch(
+    ids: np.ndarray, block_size: int, batch_size: int, device: str
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pick random windows of text. y is x shifted one token: the 'next token' answers."""
+    starts = np.random.randint(0, len(ids) - block_size - 1, size=batch_size)
+    x = torch.from_numpy(np.stack([ids[s : s + block_size] for s in starts]).astype(np.int64))
+    y = torch.from_numpy(np.stack([ids[s + 1 : s + 1 + block_size] for s in starts]).astype(np.int64))
+    if device == "cuda":
+        return x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(device, non_blocking=True)
+    return x.to(device), y.to(device)
