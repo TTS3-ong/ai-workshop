@@ -62,3 +62,47 @@ export interface EngineResponse<T = unknown> {
   status: number;
   data: T;
 }
+
+/** One item of the engine's GET /presets. */
+export interface PresetSummary {
+  key: string;
+  name: string;
+  params: number;
+  blurb: string;
+  batch_size: number;
+  block_size: number;
+  fit: { status: 'fits' | 'tight' | 'too_big'; needed_bytes: number; available_bytes: number; reason: string };
+}
+
+/** Everything the launcher window shows. */
+export interface LauncherState {
+  gpu: GpuInfo;
+  torch: TorchChoice;
+  marker: EngineMarker | null;
+  system: { ramBytes: number; cpuCores: number; diskFreeBytes: number };
+  needsInstall: boolean;
+  engine: EngineState;
+  /** Engine GET /hardware, when the engine is ready. */
+  hardware: Record<string, unknown> | null;
+  /** Engine GET /presets, when the engine is ready. */
+  presets: PresetSummary[] | null;
+  /** Largest model size that fits on this machine. */
+  canTrainUpTo: { name: string; params: number } | null;
+}
+
+/** The API the UI gets as window.aiw (from the preload script). */
+export interface AiwApi {
+  version: string;
+  getLauncherState(): Promise<LauncherState>;
+  recheckHardware(): Promise<LauncherState>;
+  installEngine(fromStep?: InstallStep): Promise<boolean>;
+  restartEngine(): Promise<LauncherState>;
+  getSettings(): Promise<Settings>;
+  saveSettings(s: Settings): Promise<ValidationResult>;
+  chooseDataDir(): Promise<string | null>;
+  engineRequest<T = unknown>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<EngineResponse<T>>;
+  subscribeRun(runId: string, onEvent: (e: unknown) => void): () => void;
+  openWorkshop(): Promise<void>;
+  onLauncherState(cb: (s: LauncherState) => void): () => void;
+  onInstallEvent(cb: (e: InstallEvent) => void): () => void;
+}

@@ -1,7 +1,43 @@
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { AiwApi, InstallEvent, LauncherState } from '../shared/types';
 
-const api = {
+const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke(`aiw:${name}`, ...args);
+
+function listen<T>(channel: string, cb: (payload: T) => void): () => void {
+  const handler = (_e: IpcRendererEvent, payload: T) => cb(payload);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
+const api: AiwApi = {
   version: '0.1.0',
+  getLauncherState: () => invoke('getLauncherState'),
+  recheckHardware: () => invoke('recheckHardware'),
+  installEngine: (fromStep) => invoke('installEngine', fromStep),
+  restartEngine: () => invoke('restartEngine'),
+  getSettings: () => invoke('getSettings'),
+  saveSettings: (s) => invoke('saveSettings', s),
+  chooseDataDir: () => invoke('chooseDataDir'),
+  engineRequest: (method, path, body) => invoke('engineRequest', method, path, body),
+  subscribeRun(runId, onEvent) {
+    let subId: number | null = null;
+    let closed = false;
+    const off = listen<{ subId: number; event: unknown }>('aiw:run-event', (m) => {
+      if (m.subId === subId) onEvent(m.event);
+    });
+    void invoke('subscribe', runId).then((id: number) => {
+      subId = id;
+      if (closed) void invoke('unsubscribe', id);
+    });
+    return () => {
+      closed = true;
+      off();
+      if (subId !== null) void invoke('unsubscribe', subId);
+    };
+  },
+  openWorkshop: () => invoke('openWorkshop'),
+  onLauncherState: (cb) => listen<LauncherState>('aiw:launcher-state', cb),
+  onInstallEvent: (cb) => listen<InstallEvent>('aiw:install-event', cb),
 };
 
 contextBridge.exposeInMainWorld('aiw', api);
