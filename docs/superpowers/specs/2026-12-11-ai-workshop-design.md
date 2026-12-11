@@ -1,7 +1,7 @@
 # AI Workshop: Design
 
 Date: 2026-12-11
-Status: draft, awaiting approval
+Status: approved 2026-12-11
 
 ## 1. Intent and why
 
