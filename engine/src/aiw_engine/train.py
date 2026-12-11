@@ -1,0 +1,243 @@
+"""The training loop: show the model text, measure how wrong its guesses are, nudge it.
+
+Runs until max_steps, or until asked to stop. Progress is reported as small
+event dicts (see Trainer.run_loop) so the app can draw live charts.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import time
+from dataclasses import asdict, dataclass
+from typing import Callable
+
+import numpy as np
+import torch
+
+from .data import get_batch
+from .model import GPT, ModelConfig
+from .runs import Run
+from .tokenizers import Tokenizer
+
+OOM_SUGGESTION = "Try a smaller batch size or a smaller model size."
+STEP_EVENT_EVERY = 10
+
+
+@dataclass
+class TrainConfig:
+    max_steps: int
+    batch_size: int
+    learning_rate: float = 3e-4
+    eval_every: int = 100
+    eval_batches: int = 10
+    sample_every: int = 200
+    sample_tokens: int = 200
+    checkpoint_every: int = 200
+    warmup_steps: int = 100
+    seed: int = 1337
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "TrainConfig":
+        return cls(**d)
+
+
+def _is_oom(exc: BaseException) -> bool:
+    if isinstance(exc, torch.OutOfMemoryError):
+        return True
+    # Apple (MPS) and some CPU allocators raise RuntimeError instead.
+    return isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower()
+
+
+class Trainer:
+    def __init__(
+        self,
+        run: Run,
+        model_cfg: ModelConfig,
+        train_cfg: TrainConfig,
+        tok: Tokenizer,
+        train_ids: np.ndarray,
+        val_ids: np.ndarray,
+        device: str,
+    ):
+        self.run = run
+        self.model_cfg = model_cfg
+        self.cfg = train_cfg
+        self.tok = tok
+        self.train_ids = train_ids
+        self.val_ids = val_ids
+        self.device = device
+
+        torch.manual_seed(train_cfg.seed)
+        np.random.seed(train_cfg.seed)
+        self.model = GPT(model_cfg).to(device)
+        self.optimizer = torch.optim.AdamW(
+            self.model.parameters(), lr=train_cfg.learning_rate, betas=(0.9, 0.95), weight_decay=0.1
+        )
+        # Mixed precision on NVIDIA GPUs: faster and uses less memory.
+        self.amp_dtype: torch.dtype | None = None
+        if device == "cuda":
+            self.amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp_dtype == torch.float16)
+        self.step = 0
+
+    # --- helpers ------------------------------------------------------------
+    def lr_at(self, step: int) -> float:
+        """Warm up slowly, then decay along a cosine curve to 10% of the peak."""
+        lr, warm, total = self.cfg.learning_rate, self.cfg.warmup_steps, self.cfg.max_steps
+        if step < warm:
+            return lr * (step + 1) / warm
+        progress = min(1.0, (step - warm) / max(1, total - warm))
+        return 0.1 * lr + 0.9 * lr * 0.5 * (1 + math.cos(math.pi * progress))
+
+    def _autocast(self):
+        if self.amp_dtype is None:
+            return contextlib.nullcontext()
+        return torch.autocast(device_type="cuda", dtype=self.amp_dtype)
+
+    def _memory_bytes(self) -> int | None:
+        try:
+            if self.device == "cuda":
+                return int(torch.cuda.max_memory_allocated())
+            if self.device == "mps":
+                return int(torch.mps.current_allocated_memory())
+        except Exception:
+            pass
+        return None
+
+    @torch.no_grad()
+    def _estimate_loss(self) -> tuple[float, float]:
+        self.model.eval()
+        out = []
+        for ids in (self.train_ids, self.val_ids):
+            losses = []
+            for _ in range(self.cfg.eval_batches):
+                x, y = get_batch(ids, self.model_cfg.block_size, self.cfg.batch_size, self.device)
+                with self._autocast():
+                    _, loss = self.model(x, y)
+                losses.append(loss.item())
+            out.append(float(np.mean(losses)))
+        self.model.train()
+        return out[0], out[1]
+
+    def _sample(self) -> str:
+        self.model.eval()
+        start = self.tok.encode("\n")[:1] or [0]
+        idx = torch.tensor([start], dtype=torch.long, device=self.device)
+        out = self.model.generate(idx, self.cfg.sample_tokens, temperature=0.8, top_k=40)
+        self.model.train()
+        return self.tok.decode(out[0, 1:].tolist())
+
+    def _checkpoint(self) -> None:
+        self.run.save_checkpoint(
+            {
+                "model": self.model.state_dict(),
+                "optimizer": self.optimizer.state_dict(),
+                "step": self.step,
+                "model_cfg": self.model_cfg.to_dict(),
+                "train_cfg": self.cfg.to_dict(),
+            }
+        )
+
+    def _resume(self) -> None:
+        ckpt = self.run.load_checkpoint()
+        if ckpt and "model" in ckpt:
+            self.model.load_state_dict(ckpt["model"])
+            self.optimizer.load_state_dict(ckpt["optimizer"])
+            self.step = int(ckpt["step"])
+
+    # --- main loop ----------------------------------------------------------
+    def run_loop(self, emit: Callable[[dict], None], should_stop: Callable[[], bool]) -> None:
+        """Train until finished or stopped. Never raises; problems become 'error' events.
+
+        Events: step, eval, sample, checkpoint, stopped, finished, error.
+        """
+        try:
+            self._resume()
+            self.run.set_status("running")
+            self.model.train()
+            if self.step == 0:
+                self._eval(emit)
+
+            t0, tokens = time.perf_counter(), 0
+            while self.step < self.cfg.max_steps:
+                if should_stop():
+                    self._checkpoint()
+                    self.run.set_status("paused")
+                    emit({"type": "stopped", "step": self.step})
+                    return
+
+                lr = self.lr_at(self.step)
+                for group in self.optimizer.param_groups:
+                    group["lr"] = lr
+                x, y = get_batch(self.train_ids, self.model_cfg.block_size, self.cfg.batch_size, self.device)
+                with self._autocast():
+                    _, loss = self.model(x, y)
+                self.optimizer.zero_grad(set_to_none=True)
+                self.scaler.scale(loss).backward()
+                self.scaler.unscale_(self.optimizer)
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
+                self.scaler.step(self.optimizer)
+                self.scaler.update()
+                self.step += 1
+                tokens += x.numel()
+
+                if self.step % STEP_EVENT_EVERY == 0:
+                    elapsed = max(time.perf_counter() - t0, 1e-9)
+                    emit(
+                        {
+                            "type": "step",
+                            "step": self.step,
+                            "loss": float(loss.item()),
+                            "lr": lr,
+                            "tokens_per_sec": tokens / elapsed,
+                            "memory_bytes": self._memory_bytes(),
+                        }
+                    )
+                    t0, tokens = time.perf_counter(), 0
+                if self.step % self.cfg.eval_every == 0:
+                    self._eval(emit)
+                if self.step % self.cfg.sample_every == 0:
+                    rec = {"type": "sample", "step": self.step, "text": self._sample()}
+                    self.run.append_sample({"step": rec["step"], "text": rec["text"]})
+                    emit(rec)
+                if self.step % self.cfg.checkpoint_every == 0:
+                    self._checkpoint()
+                    emit({"type": "checkpoint", "step": self.step})
+
+            self._checkpoint()
+            self.run.set_status("finished")
+            emit({"type": "finished", "step": self.step})
+        except Exception as exc:  # noqa: BLE001 - every failure must reach the user
+            self._fail(exc, emit)
+
+    def _eval(self, emit: Callable[[dict], None]) -> None:
+        train_loss, val_loss = self._estimate_loss()
+        rec = {"type": "eval", "step": self.step, "train_loss": train_loss, "val_loss": val_loss}
+        self.run.append_metric({k: v for k, v in rec.items() if k != "type"})
+        emit(rec)
+
+    def _fail(self, exc: Exception, emit: Callable[[dict], None]) -> None:
+        if _is_oom(exc):
+            event = {
+                "type": "error",
+                "kind": "oom",
+                "message": "The model ran out of memory on this machine.",
+                "suggestion": OOM_SUGGESTION,
+            }
+            if self.device == "cuda":
+                with contextlib.suppress(Exception):
+                    torch.cuda.empty_cache()
+        else:
+            event = {
+                "type": "error",
+                "kind": "other",
+                "message": str(exc) or exc.__class__.__name__,
+                "suggestion": "Check the settings and try again. Your last checkpoint is kept.",
+            }
+        with contextlib.suppress(Exception):
+            self.run.set_status("error")
+        emit(event)
