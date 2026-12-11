@@ -13,3 +13,22 @@ export interface Settings {
 }
 
 export type ValidationResult = { ok: true } | { ok: false; field: keyof Settings; message: string };
+
+/** Graphics card found before the engine is installed. */
+export interface GpuInfo {
+  kind: 'nvidia' | 'apple' | 'none';
+  name: string | null;
+  vramBytes: number | null;
+  driverVersion: string | null;
+}
+
+/** Which PyTorch build to install for this machine. */
+export interface TorchChoice {
+  variant: 'cu130' | 'cu128' | 'cu126' | 'mps' | 'cpu';
+  /** Package index to install torch from; null = the default (PyPI). */
+  indexUrl: string | null;
+  /** False when this machine can't run the engine at all. */
+  supported: boolean;
+  /** Explanation shown to the user, or null. */
+  note: string | null;
+}
