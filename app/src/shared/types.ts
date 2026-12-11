@@ -105,4 +105,6 @@ export interface AiwApi {
   openWorkshop(): Promise<void>;
   onLauncherState(cb: (s: LauncherState) => void): () => void;
   onInstallEvent(cb: (e: InstallEvent) => void): () => void;
+  /** The app is quitting and saving training progress. */
+  onQuitting(cb: () => void): () => void;
 }

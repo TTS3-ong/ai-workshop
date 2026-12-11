@@ -37,6 +37,8 @@ if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = t
 
 let launcher: BrowserWindow | null = null;
 let workshop: BrowserWindow | null = null;
+let handlers: Handlers | null = null;
+let quitting = false;
 
 function createLauncherWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -53,7 +55,24 @@ function createLauncherWindow(): BrowserWindow {
 }
 
 async function openWorkshopWindow(): Promise<void> {
-  // Filled in by the workshop task.
+  if (workshop) {
+    workshop.focus();
+    return;
+  }
+  workshop = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    resizable: true,
+    title: APP_NAME,
+    backgroundColor: '#151b26',
+    webPreferences: secureWebPreferences(),
+  });
+  workshop.on('closed', () => {
+    workshop = null;
+    if (!quitting) launcher?.show();
+  });
+  launcher?.hide();
+  await loadView(workshop, 'workshop');
 }
 
 function broadcast(channel: string, payload: unknown) {
@@ -80,7 +99,7 @@ function registerIpc(h: Handlers) {
 
 app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData');
-  const handlers = createHandlers({
+  const h = createHandlers({
     settingsFile: join(userDataDir, 'settings.json'),
     userDataDir,
     pathOptions: {
@@ -106,13 +125,25 @@ app.whenReady().then(async () => {
     openWorkshopWindow,
     broadcast,
   });
-  registerIpc(handlers);
+  handlers = h;
+  registerIpc(h);
   if (testHooks) {
-    testHooks.enginePid = () => handlers.enginePid();
-    testHooks.shutdown = () => handlers.shutdown();
+    testHooks.enginePid = () => h.enginePid();
+    testHooks.shutdown = () => h.shutdown();
   }
   launcher = createLauncherWindow();
-  void handlers.startEngineIfInstalled();
+  void h.startEngineIfInstalled();
 });
 
+// Closing the last window quits, on macOS too: a launcher with no window has no use.
 app.on('window-all-closed', () => app.quit());
+
+// Stop the engine before exiting, so a training run is checkpointed and can be resumed.
+app.on('before-quit', (e) => {
+  if (quitting) return;
+  quitting = true;
+  e.preventDefault();
+  broadcast('quitting', null);
+  const stop = handlers ? handlers.shutdown() : Promise.resolve();
+  void stop.catch(() => {}).finally(() => app.exit(0));
+});

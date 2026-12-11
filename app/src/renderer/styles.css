@@ -153,3 +153,9 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---- quitting overlay ------------------------------------------------- */
+.quitting {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: rgba(21, 27, 38, 0.88); color: var(--text); font-size: 16px; font-weight: 500;
+}

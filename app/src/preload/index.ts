@@ -38,6 +38,7 @@ const api: AiwApi = {
   openWorkshop: () => invoke('openWorkshop'),
   onLauncherState: (cb) => listen<LauncherState>('aiw:launcher-state', cb),
   onInstallEvent: (cb) => listen<InstallEvent>('aiw:install-event', cb),
+  onQuitting: (cb) => listen<null>('aiw:quitting', () => cb()),
 };
 
 contextBridge.exposeInMainWorld('aiw', api);
