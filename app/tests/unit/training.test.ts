@@ -1,10 +1,116 @@
 import { describe, expect, test } from 'vitest';
-import { formatDuration } from '../../src/renderer/workshop/training';
+import {
+  formatDuration,
+  liveFromDetail,
+  reduceLive,
+  schedule,
+  timeLeftSeconds,
+  type Live,
+} from '../../src/renderer/workshop/training';
+
+const base: Live = {
+  status: 'created',
+  step: 0,
+  maxSteps: 100,
+  losses: [],
+  evals: [],
+  samples: [],
+  tokensPerSec: null,
+  memoryBytes: null,
+  error: null,
+};
 
 describe('formatDuration', () => {
   test('seconds, minutes, hours', () => {
     expect(formatDuration(45)).toBe('45 s');
     expect(formatDuration(720)).toBe('12 min');
     expect(formatDuration(3900)).toBe('1 h 05 min');
+  });
+});
+
+describe('reduceLive', () => {
+  test('step updates progress, loss, speed and memory and sets running', () => {
+    const s = reduceLive(base, {
+      type: 'step',
+      step: 5,
+      loss: 3.2,
+      tokens_per_sec: 1280,
+      memory_bytes: 1000,
+    });
+    expect(s.status).toBe('running');
+    expect(s.step).toBe(5);
+    expect(s.losses).toEqual([{ step: 5, loss: 3.2 }]);
+    expect(s.tokensPerSec).toBe(1280);
+    expect(s.memoryBytes).toBe(1000);
+  });
+
+  test('checkpoint sets running', () => {
+    const s = reduceLive({ ...base, status: 'paused' }, { type: 'checkpoint', step: 50 });
+    expect(s.status).toBe('running');
+  });
+
+  test('eval appends to evals', () => {
+    const s = reduceLive(base, { type: 'eval', step: 10, train_loss: 2.5, val_loss: 2.7 });
+    expect(s.evals).toEqual([{ step: 10, train: 2.5, val: 2.7 }]);
+  });
+
+  test('sample appends to samples', () => {
+    const s = reduceLive(base, { type: 'sample', step: 10, text: 'To be' });
+    expect(s.samples).toEqual([{ step: 10, text: 'To be' }]);
+  });
+
+  test('stopped pauses, finished finishes', () => {
+    expect(reduceLive(base, { type: 'stopped' }).status).toBe('paused');
+    expect(reduceLive(base, { type: 'finished' }).status).toBe('finished');
+  });
+
+  test('error carries message and suggestion', () => {
+    const s = reduceLive(base, { type: 'error', message: 'Out of memory.', suggestion: 'Use a smaller model.' });
+    expect(s.status).toBe('error');
+    expect(s.error).toEqual({ message: 'Out of memory.', suggestion: 'Use a smaller model.' });
+  });
+
+  test('unknown events leave the state unchanged', () => {
+    expect(reduceLive(base, { type: 'mystery' })).toBe(base);
+  });
+});
+
+describe('liveFromDetail', () => {
+  test('rebuilds evals and samples from a saved run', () => {
+    const s = liveFromDetail({
+      status: 'paused',
+      settings: { train: { max_steps: 200 } },
+      metrics: [
+        { step: 10, train_loss: 3, val_loss: 3.1 },
+        { step: 20, train_loss: 2.5, val_loss: 2.6 },
+      ],
+      samples: [{ step: 20, text: 'hello' }],
+    });
+    expect(s.status).toBe('paused');
+    expect(s.maxSteps).toBe(200);
+    expect(s.step).toBe(20);
+    expect(s.evals).toEqual([
+      { step: 10, train: 3, val: 3.1 },
+      { step: 20, train: 2.5, val: 2.6 },
+    ]);
+    expect(s.samples).toEqual([{ step: 20, text: 'hello' }]);
+    expect(s.losses).toEqual([]);
+    expect(s.error).toBeNull();
+  });
+});
+
+describe('timeLeftSeconds', () => {
+  test('remaining tokens divided by speed', () => {
+    expect(timeLeftSeconds({ ...base, step: 40, tokensPerSec: 1280 }, 4, 32)).toBe(6);
+  });
+  test('null without speed', () => {
+    expect(timeLeftSeconds({ ...base, step: 40 }, 4, 32)).toBeNull();
+  });
+});
+
+describe('schedule', () => {
+  test('short and long runs', () => {
+    expect(schedule(60)).toEqual({ eval_every: 10, sample_every: 10, checkpoint_every: 50 });
+    expect(schedule(20000)).toEqual({ eval_every: 400, sample_every: 1000, checkpoint_every: 1000 });
   });
 });

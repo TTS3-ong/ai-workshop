@@ -1,3 +1,91 @@
+export interface Live {
+  status: 'created' | 'running' | 'paused' | 'finished' | 'error';
+  step: number;
+  maxSteps: number;
+  losses: { step: number; loss: number }[];
+  evals: { step: number; train: number; val: number }[];
+  samples: { step: number; text: string }[];
+  tokensPerSec: number | null;
+  memoryBytes: number | null;
+  error: { message: string; suggestion: string } | null;
+}
+
+export interface RunDetail {
+  status: Live['status'];
+  settings: { train: { max_steps: number } };
+  metrics: { step: number; train_loss: number; val_loss: number }[];
+  samples: { step: number; text: string }[];
+}
+
+/** Rebuild the live view of a saved run from GET /runs/{id}. */
+export function liveFromDetail(detail: RunDetail): Live {
+  const steps = [...detail.metrics.map((m) => m.step), ...detail.samples.map((s) => s.step)];
+  return {
+    status: detail.status,
+    step: steps.length ? Math.max(...steps) : 0,
+    maxSteps: detail.settings.train.max_steps,
+    losses: [],
+    evals: detail.metrics.map((m) => ({ step: m.step, train: m.train_loss, val: m.val_loss })),
+    samples: detail.samples.map((s) => ({ step: s.step, text: s.text })),
+    tokensPerSec: null,
+    memoryBytes: null,
+    error: null,
+  };
+}
+
+/** Apply one event from the engine's training stream. */
+export function reduceLive(s: Live, e: { type: string; [k: string]: unknown }): Live {
+  switch (e.type) {
+    case 'step': {
+      const step = Number(e.step);
+      return {
+        ...s,
+        status: 'running',
+        step,
+        losses: [...s.losses, { step, loss: Number(e.loss) }],
+        tokensPerSec: typeof e.tokens_per_sec === 'number' ? e.tokens_per_sec : s.tokensPerSec,
+        memoryBytes: typeof e.memory_bytes === 'number' ? e.memory_bytes : s.memoryBytes,
+      };
+    }
+    case 'checkpoint':
+      return { ...s, status: 'running' };
+    case 'eval':
+      return {
+        ...s,
+        evals: [...s.evals, { step: Number(e.step), train: Number(e.train_loss), val: Number(e.val_loss) }],
+      };
+    case 'sample':
+      return { ...s, samples: [...s.samples, { step: Number(e.step), text: String(e.text) }] };
+    case 'stopped':
+      return { ...s, status: 'paused' };
+    case 'finished':
+      return { ...s, status: 'finished' };
+    case 'error':
+      return {
+        ...s,
+        status: 'error',
+        error: { message: String(e.message ?? ''), suggestion: String(e.suggestion ?? '') },
+      };
+    default:
+      return s;
+  }
+}
+
+/** Seconds until the run reaches maxSteps at the current speed, or null before the speed is known. */
+export function timeLeftSeconds(s: Live, batchSize: number, blockSize: number): number | null {
+  if (!s.tokensPerSec || s.tokensPerSec <= 0) return null;
+  return (Math.max(0, s.maxSteps - s.step) * batchSize * blockSize) / s.tokensPerSec;
+}
+
+/** How often to evaluate, write a sample and save, scaled to the run's length. */
+export function schedule(maxSteps: number): { eval_every: number; sample_every: number; checkpoint_every: number } {
+  return {
+    eval_every: Math.max(10, Math.round(maxSteps / 50)),
+    sample_every: Math.max(10, Math.round(maxSteps / 20)),
+    checkpoint_every: Math.max(50, Math.round(maxSteps / 20)),
+  };
+}
+
 /** "45 s", "12 min", "1 h 05 min" */
 export function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
