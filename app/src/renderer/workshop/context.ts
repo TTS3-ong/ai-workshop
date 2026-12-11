@@ -1,0 +1,10 @@
+import { createContext, useContext } from 'react';
+import { initialDraft, type Draft, type StepKey } from './draft';
+
+export const DraftContext = createContext<[Draft, (d: Draft) => void]>([initialDraft, () => {}]);
+/** The choices made so far, shared by all steps. */
+export const useDraft = () => useContext(DraftContext);
+
+export const NavContext = createContext<(step: StepKey) => void>(() => {});
+/** Move to another step (e.g. a "Next" button). */
+export const useGoTo = () => useContext(NavContext);

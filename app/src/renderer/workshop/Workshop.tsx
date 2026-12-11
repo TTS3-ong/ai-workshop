@@ -1,14 +1,9 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { DraftContext, NavContext } from './context';
+import { DataStep } from './DataStep';
 import { EngineBanner } from './EngineBanner';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
 import { StepFrame } from './StepFrame';
-
-const DraftContext = createContext<[Draft, (d: Draft) => void]>([initialDraft, () => {}]);
-export const useDraft = () => useContext(DraftContext);
-
-const NavContext = createContext<(step: StepKey) => void>(() => {});
-/** Move to another step (e.g. a "Next" button). */
-export const useGoTo = () => useContext(NavContext);
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -35,6 +30,7 @@ function choiceOf(key: StepKey, d: Draft): string | null {
 }
 
 function stepView(key: StepKey): ReactNode {
+  if (key === 'data') return <DataStep />;
   const title = key === 'runs' ? 'Runs' : PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }

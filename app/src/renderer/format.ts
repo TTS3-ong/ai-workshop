@@ -12,3 +12,10 @@ export function formatParams(n: number): string {
   const m = n / 1e6;
   return `${m < 10 ? m.toFixed(1) : Math.round(m)}M`;
 }
+
+/** 1_100_000 -> "1.1 MB", 2_048 -> "2 KB" (decimal units, like file managers on macOS and Linux). */
+export function formatBytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1e3))} KB`;
+}

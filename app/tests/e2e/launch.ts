@@ -21,3 +21,18 @@ export async function launchApp(
   const launcher = await app.firstWindow();
   return { app, launcher, userData };
 }
+
+/** Start the app with the development engine, wait for it, and open the Workshop window. */
+export async function openWorkshop(env: Record<string, string> = {}, userData?: string) {
+  const started = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON, ...env }, userData);
+  await started.launcher.getByText('Engine: ready').waitFor({ timeout: 60_000 });
+  const opened = started.app.waitForEvent('window');
+  await started.launcher.getByRole('button', { name: '▶ Start Workshop' }).click();
+  const workshop = await opened;
+  await workshop.getByRole('navigation', { name: 'Steps' }).waitFor();
+  const close = async () => {
+    await started.app.evaluate(async () => (globalThis as any).__aiwTest.shutdown());
+    await started.app.close();
+  };
+  return { ...started, workshop, close };
+}

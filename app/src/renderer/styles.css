@@ -207,3 +207,19 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
   position: fixed; inset: 0; display: grid; place-items: center;
   background: rgba(21, 27, 38, 0.88); color: var(--text); font-size: 16px; font-weight: 500;
 }
+
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice { display: inline-flex; gap: 8px; align-items: baseline; padding: 8px 14px; border-radius: 8px; }
+.choice[aria-checked='true'] { border-color: var(--amber); background: var(--amber-dim); }
+.choice-name { font-weight: 500; }
+.checks { display: grid; gap: 8px; }
+.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.check input { margin-top: 4px; accent-color: var(--amber); }
+.preview {
+  margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  background: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  font: 13px/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #cdd3dd;
+}
+progress { accent-color: var(--amber); width: 220px; height: 10px; }
+.card > p { margin: 0 0 10px; }
+.check .muted { display: block; }
