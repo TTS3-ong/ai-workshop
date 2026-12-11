@@ -50,6 +50,90 @@ def test_datasets_lists_builtin(client):
     assert {"key": "shakespeare"}.items() <= client.get("/datasets").json()[0].items()
 
 
+def test_datasets_lists_builtin_with_name(client):
+    first = client.get("/datasets").json()[0]
+    assert {"key": "shakespeare", "name": "Tiny Shakespeare", "builtin": True}.items() <= first.items()
+
+
+def test_dataset_preview_cleaned(client):
+    r = client.post("/datasets/preview", json={"source": "shakespeare", "clean": {"lowercase": True}}).json()
+    assert r["preview"].startswith("first citizen")
+    assert r["chars"] > 1_000_000 and r["lines"] > 1000 and r["distinct_chars"] > 20 and r["size_bytes"] >= r["chars"]
+    assert len(r["preview"]) == 1000
+
+
+def test_dataset_preview_bad_utf8_is_400(client, tmp_path):
+    f = tmp_path / "latin1.txt"
+    f.write_bytes("caf\xe9".encode("latin-1"))
+    r = client.post("/datasets/preview", json={"source": str(f)})
+    assert r.status_code == 400 and "UTF-8" in r.json()["error"]
+
+
+def test_tokenizer_preview_uses_clean(client):
+    body = {"source": "shakespeare", "kind": "char", "text": "To be"}
+    plain = client.post("/tokenizer/preview", json=body).json()["vocab_size"]
+    lower = client.post("/tokenizer/preview", json={**body, "clean": {"lowercase": True}}).json()["vocab_size"]
+    assert lower < plain
+
+
+def test_run_remembers_clean(client):
+    run = client.post("/runs", json=run_body(clean={"lowercase": True})).json()
+    assert run["settings"]["clean"]["lowercase"] is True
+    assert client.post(f"/runs/{run['id']}/start").status_code == 200
+    wait_status(client, run["id"], "finished", timeout=60)
+
+
+def test_presets_have_suggested_steps(client):
+    assert all(p["suggested_steps"] >= 500 for p in client.get("/presets?vocab_size=65").json())
+
+
+def test_assess_custom_model(client):
+    r = client.post("/models/assess", json={"model": {"n_layer": 2, "n_head": 2, "n_embd": 32, "block_size": 32}, "vocab_size": 65, "batch_size": 4})
+    body = r.json()
+    assert r.status_code == 200 and body["params"] > 0 and body["suggested_steps"] >= 500
+    assert body["fit"]["status"] in ("fits", "tight", "too_big")
+
+
+def test_assess_rejects_indivisible_heads(client):
+    r = client.post("/models/assess", json={"model": {"n_layer": 2, "n_head": 4, "n_embd": 30, "block_size": 32}, "vocab_size": 65, "batch_size": 4})
+    assert r.status_code == 400 and "divisible" in r.json()["error"]
+
+
+def test_assess_huge_model_is_too_big(client):
+    r = client.post("/models/assess", json={"model": {"n_layer": 96, "n_head": 64, "n_embd": 8192, "block_size": 8192}, "vocab_size": 65, "batch_size": 64})
+    assert r.json()["fit"]["status"] == "too_big"
+
+
+def test_finish_without_checkpoint_is_400(client):
+    rid = client.post("/runs", json=run_body()).json()["id"]
+    r = client.post(f"/runs/{rid}/finish")
+    assert r.status_code == 400 and "Train it first" in r.json()["error"]
+
+
+def test_finish_after_training(client, tmp_path):
+    run = client.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4, "checkpoint_every": 5})).json()
+    rid = run["id"]
+    assert client.post(f"/runs/{rid}/start").status_code == 200
+    ckpt = tmp_path / "runs" / rid / "checkpoint.pt"
+    deadline = time.time() + 60
+    while not ckpt.exists() and time.time() < deadline:
+        time.sleep(0.05)
+    assert client.post(f"/runs/{rid}/stop").status_code == 200
+    wait_status(client, rid, "paused")
+    r = client.post(f"/runs/{rid}/finish")
+    assert r.status_code == 200 and r.json()["status"] == "finished" and r.json()["has_checkpoint"] is True
+    assert client.post(f"/runs/{rid}/start").status_code == 409
+
+
+def test_finish_while_training_is_409(client):
+    rid = client.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4})).json()["id"]
+    assert client.post(f"/runs/{rid}/start").status_code == 200
+    r = client.post(f"/runs/{rid}/finish")
+    assert r.status_code == 409 and "Pause it first" in r.json()["error"]
+    client.post(f"/runs/{rid}/stop")
+    wait_status(client, rid, "paused")
+
+
 def test_tokenizer_preview(client):
     r = client.post("/tokenizer/preview", json={"source": "shakespeare", "kind": "char", "text": "to be"}).json()
     assert "".join(r["tokens"]) == "to be" and len(r["ids"]) == 5 and r["vocab_size"] > 26

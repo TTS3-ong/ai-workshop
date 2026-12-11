@@ -87,6 +87,7 @@ class Run:
             "status": self.status,
             "settings": self.settings,
             "created_at": self.created_at,
+            "has_checkpoint": self.checkpoint_path.exists(),
         }
 
     # --- curves and samples -----------------------------------------------

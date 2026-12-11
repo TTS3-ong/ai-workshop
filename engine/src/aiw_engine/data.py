@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +17,7 @@ ASSETS = Path(__file__).parent / "assets"
 BUILTIN_DATASETS: dict[str, Path] = {
     "shakespeare": ASSETS / "tinyshakespeare.txt",
 }
+DATASET_NAMES = {"shakespeare": "Tiny Shakespeare"}
 
 
 class DataError(Exception):
@@ -48,6 +52,42 @@ def load_text(source: str) -> str:
 
     if not text.strip():
         raise DataError(f"'{path.name}' is empty. Add some text to it first.")
+    return text
+
+
+def list_datasets(data_dir: Path) -> list[dict]:
+    """Built-in datasets, then the ones downloaded into <data_dir>/datasets."""
+    items = [
+        {"key": k, "name": DATASET_NAMES.get(k, k), "source": k, "size_bytes": p.stat().st_size, "builtin": True}
+        for k, p in BUILTIN_DATASETS.items()
+    ]
+    folder = Path(data_dir) / "datasets"
+    if folder.is_dir():
+        for p in sorted(folder.glob("*.txt")):
+            if p.is_file():
+                items.append({"key": p.stem, "name": p.stem, "source": str(p), "size_bytes": p.stat().st_size, "builtin": False})
+    return items
+
+
+@dataclass(frozen=True)
+class CleanOptions:
+    lowercase: bool = False
+    collapse_whitespace: bool = False
+    ascii_only: bool = False
+
+
+def clean_text(text: str, opts: CleanOptions) -> str:
+    """Optional clean-ups that make the text simpler for a small model to learn."""
+    if opts.ascii_only:
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    if opts.lowercase:
+        text = text.lower()
+    if opts.collapse_whitespace:
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r" +$", "", text, flags=re.M)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+    if not text.strip():
+        raise DataError("Cleaning left no text. Turn off some cleaning options.")
     return text
 
 

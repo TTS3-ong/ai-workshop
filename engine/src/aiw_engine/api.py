@@ -20,7 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .benchmark import estimate_duration, suggested_steps
-from .data import BUILTIN_DATASETS, DataError, load_text, prepare
+from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig
 from .runs import Run, RunStore
@@ -55,6 +55,15 @@ TokenizerKind = Literal["char", "bpe"]
 VocabSize = Field(default=None, ge=256, le=65536)
 
 
+class CleanSpec(BaseModel):
+    lowercase: bool = False
+    collapse_whitespace: bool = False
+    ascii_only: bool = False
+
+    def options(self) -> CleanOptions:
+        return CleanOptions(self.lowercase, self.collapse_whitespace, self.ascii_only)
+
+
 class TokenizerSpec(BaseModel):
     kind: TokenizerKind = "char"
     vocab_size: int | None = VocabSize
@@ -65,6 +74,12 @@ class PreviewBody(BaseModel):
     kind: TokenizerKind = "char"
     vocab_size: int | None = VocabSize
     text: str = Field(max_length=10_000)
+    clean: CleanSpec = CleanSpec()
+
+
+class DatasetPreviewBody(BaseModel):
+    source: str = Field(min_length=1)
+    clean: CleanSpec = CleanSpec()
 
 
 class ModelSpec(BaseModel):
@@ -72,6 +87,12 @@ class ModelSpec(BaseModel):
     n_head: int = Field(ge=1, le=128)
     n_embd: int = Field(ge=8, le=8192)
     block_size: int = Field(ge=8, le=8192)
+
+
+class AssessBody(BaseModel):
+    model: ModelSpec
+    vocab_size: int = Field(ge=2, le=65536)
+    batch_size: int = Field(ge=1, le=4096)
 
 
 class TrainSpec(BaseModel):
@@ -94,6 +115,7 @@ class CreateRunBody(BaseModel):
     preset: str | None = None
     model: ModelSpec | None = None
     train: TrainSpec = TrainSpec()
+    clean: CleanSpec = CleanSpec()
 
 
 class GenerateBody(BaseModel):
@@ -108,6 +130,18 @@ def _train_tokenizer(text: str, kind: str, vocab_size: int | None) -> Tokenizer:
     if kind == "char":
         return CharTokenizer.train(text)
     return BPETokenizer.train(text, vocab_size or DEFAULT_BPE_VOCAB)
+
+
+def _fingerprint(source: str) -> tuple:
+    """Changes when the text behind a source changes (for the one-entry caches)."""
+    path = BUILTIN_DATASETS.get(source) or Path(source).expanduser()
+    try:
+        if path.is_dir():
+            return tuple(sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in path.rglob("*.txt")))
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ()
 
 
 def _free_gpu_cache() -> None:
@@ -267,6 +301,26 @@ def create_app(
     model_cache: dict[str, tuple[tuple[int, int], str, GPT]] = {}
     app.state.model_cache = model_cache
 
+    # One-entry caches, so live previews don't reload text or retrain BPE on every keystroke.
+    text_cache: dict[tuple, str] = {}
+    tok_cache: dict[tuple, Tokenizer] = {}
+
+    def text_for(source: str, clean: CleanSpec) -> str:
+        key = (source, clean.options(), _fingerprint(source))
+        if key not in text_cache:
+            text = clean_text(load_text(source), clean.options())
+            text_cache.clear()
+            text_cache[key] = text
+        return text_cache[key]
+
+    def tokenizer_for(source: str, clean: CleanSpec, kind: str, vocab_size: int | None) -> Tokenizer:
+        key = (source, clean.options(), _fingerprint(source), kind, vocab_size)
+        if key not in tok_cache:
+            tok = _train_tokenizer(text_for(source, clean), kind, vocab_size)
+            tok_cache.clear()
+            tok_cache[key] = tok
+        return tok_cache[key]
+
     def hw() -> HardwareInfo:
         return hw_cache["hw"]
 
@@ -313,6 +367,7 @@ def create_app(
                     "batch_size": p.batch_size,
                     "block_size": p.block_size,
                     "fit": assess(cfg, hw(), p.batch_size, memory_fraction).to_dict(),
+                    "suggested_steps": suggested_steps(cfg, p.batch_size),
                 }
             )
         return out
@@ -346,17 +401,40 @@ def create_app(
 
     @app.get("/datasets")
     def datasets():
-        return [{"key": k, "size_bytes": path.stat().st_size} for k, path in BUILTIN_DATASETS.items()]
+        return list_datasets(data_dir)
+
+    @app.post("/datasets/preview")
+    def dataset_preview(body: DatasetPreviewBody):
+        text = text_for(body.source, body.clean)
+        return {
+            "chars": len(text),
+            "lines": text.count("\n") + 1,
+            "distinct_chars": len(set(text)),
+            "size_bytes": len(text.encode("utf-8")),
+            "preview": text[:1000],
+        }
+
+    @app.post("/models/assess")
+    def assess_model(body: AssessBody):
+        cfg = ModelConfig(vocab_size=body.vocab_size, **body.model.model_dump())
+        if cfg.n_embd % cfg.n_head != 0:
+            raise ApiError(400, "The embedding size must be divisible by the number of heads.")
+        fit = assess(cfg, hw(), body.batch_size, memory_fraction)
+        return {
+            "params": count_params(cfg),
+            "fit": fit.to_dict(),
+            "suggested_steps": suggested_steps(cfg, body.batch_size),
+        }
 
     @app.post("/tokenizer/preview")
     def tokenizer_preview(body: PreviewBody):
-        tok = _train_tokenizer(load_text(body.source), body.kind, body.vocab_size)
+        tok = tokenizer_for(body.source, body.clean, body.kind, body.vocab_size)
         return {"tokens": tok.tokens(body.text), "ids": tok.encode(body.text), "vocab_size": tok.vocab_size}
 
     @app.post("/runs")
     def create_run(body: CreateRunBody):
-        text = load_text(body.source)
-        tok = _train_tokenizer(text, body.tokenizer.kind, body.tokenizer.vocab_size)
+        text = text_for(body.source, body.clean)
+        tok = tokenizer_for(body.source, body.clean, body.tokenizer.kind, body.tokenizer.vocab_size)
 
         preset = None
         if body.preset is not None:
@@ -393,6 +471,7 @@ def create_app(
                 "model": cfg.to_dict(),
                 "train": tc.to_dict(),
                 "fit": fit.to_dict(),
+                "clean": body.clean.model_dump(),
             },
         )
         tok.save(run.dir / "tokenizer.json")
@@ -417,7 +496,8 @@ def create_app(
         s = run.settings
         tok = load_tokenizer(run.dir / "tokenizer.json")
         cfg = ModelConfig.from_dict(s["model"])
-        train_ids, val_ids = prepare(load_text(s["source"]), tok, cfg.block_size)
+        text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
+        train_ids, val_ids = prepare(text, tok, cfg.block_size)
 
         # Checking "busy" and starting must happen as one step, or two quick
         # clicks could start two trainers.
@@ -446,6 +526,17 @@ def create_app(
         if not manager.stop(run_id):
             raise ApiError(409, "This run is not training.")
         return {"status": "stopping"}
+
+    @app.post("/runs/{run_id}/finish")
+    def finish_run(run_id: str):
+        """End a paused run early: it keeps its last checkpoint and can no longer train."""
+        run = get_run(run_id)
+        if manager.busy() and manager.run_id == run_id:
+            raise ApiError(409, "This run is training. Pause it first.")
+        if not run.checkpoint_path.exists():
+            raise ApiError(400, "This run has no trained model yet. Train it first.")
+        run.set_status("finished")
+        return run.summary()
 
     @app.post("/runs/{run_id}/generate")
     def generate(run_id: str, body: GenerateBody):

@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from aiw_engine.data import DataError, get_batch, load_text, prepare
+from aiw_engine.data import CleanOptions, DataError, clean_text, get_batch, list_datasets, load_text, prepare
 from aiw_engine.tokenizers import CharTokenizer
 
 
@@ -47,3 +47,33 @@ def test_prepare_and_batch_shapes():
     assert len(val) == pytest.approx(0.1 * (len(train) + len(val)), rel=0.01)
     x, y = get_batch(train, 64, 4, "cpu")
     assert x.shape == (4, 64) and x.dtype == torch.long and torch.equal(x[:, 1:], y[:, :-1])
+
+
+def test_clean_all_options():
+    text = "Héllo   World\n\n\n\nBye\t\tnow "
+    assert clean_text(text, CleanOptions(True, True, True)) == "hello world\n\nbye now"
+
+
+def test_clean_each_option_alone():
+    text = "Héllo  World"
+    assert clean_text(text, CleanOptions(lowercase=True)) == "héllo  world"
+    assert clean_text(text, CleanOptions(ascii_only=True)) == "Hello  World"
+    assert clean_text(text, CleanOptions(collapse_whitespace=True)) == "Héllo World"
+    assert clean_text(text, CleanOptions()) == text
+
+
+def test_clean_to_nothing_is_an_error():
+    with pytest.raises(DataError, match="Cleaning left no text"):
+        clean_text("日本語", CleanOptions(ascii_only=True))
+
+
+def test_list_datasets_includes_downloads_not_parts(tmp_path):
+    (tmp_path / "datasets").mkdir()
+    (tmp_path / "datasets" / "a.txt").write_text("hello")
+    (tmp_path / "datasets" / "b.txt.part").write_text("half")
+    items = list_datasets(tmp_path)
+    assert items[0]["key"] == "shakespeare" and items[0]["builtin"] is True
+    downloaded = [d for d in items if not d["builtin"]]
+    assert downloaded == [
+        {"key": "a", "name": "a", "source": str(tmp_path / "datasets" / "a.txt"), "size_bytes": 5, "builtin": False}
+    ]
