@@ -223,3 +223,17 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 progress { accent-color: var(--amber); width: 220px; height: 10px; }
 .card > p { margin: 0 0 10px; }
 .check .muted { display: block; }
+
+.field { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.field.stacked { flex-direction: column; align-items: stretch; gap: 6px; margin-top: 0; }
+.field > span { font-weight: 500; }
+textarea, input[type='text'], input[type='number'] {
+  font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+}
+textarea:focus-visible, input[type='text']:focus-visible, input[type='number']:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.tokens { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 3px; }
+.tokens li { display: grid; justify-items: center; border-radius: 5px; padding: 3px 6px; min-width: 22px; }
+.tokens li.even { background: var(--amber-dim); }
+.tokens li.odd { background: var(--line); }
+.tokens .tok { font: 14px/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; white-space: pre; }
+.tokens .id { font-size: 10.5px; color: var(--muted); }

@@ -4,6 +4,7 @@ import { DataStep } from './DataStep';
 import { EngineBanner } from './EngineBanner';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
 import { StepFrame } from './StepFrame';
+import { TokenizerStep } from './TokenizerStep';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -31,6 +32,7 @@ function choiceOf(key: StepKey, d: Draft): string | null {
 
 function stepView(key: StepKey): ReactNode {
   if (key === 'data') return <DataStep />;
+  if (key === 'tokenizer') return <TokenizerStep />;
   const title = key === 'runs' ? 'Runs' : PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }
