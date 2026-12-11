@@ -51,3 +51,14 @@ export type InstallEvent =
   | { type: 'log'; line: string }
   | { type: 'done'; marker: EngineMarker }
   | { type: 'error'; step: InstallStep; message: string; logTail: string[] };
+
+export type EngineState =
+  | { status: 'stopped' }
+  | { status: 'starting' }
+  | { status: 'ready'; port: number; version: string }
+  | { status: 'crashed'; message: string; logTail: string[] };
+
+export interface EngineResponse<T = unknown> {
+  status: number;
+  data: T;
+}
