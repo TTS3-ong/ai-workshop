@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { AiwApi, InstallEvent, LauncherState } from '../shared/types';
+import type { AiwApi, DatasetEvent, InstallEvent, LauncherState } from '../shared/types';
 
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke(`aiw:${name}`, ...args);
 
@@ -39,6 +39,10 @@ const api: AiwApi = {
   onLauncherState: (cb) => listen<LauncherState>('aiw:launcher-state', cb),
   onInstallEvent: (cb) => listen<InstallEvent>('aiw:install-event', cb),
   onQuitting: (cb) => listen<null>('aiw:quitting', () => cb()),
+  downloadDataset: (key) => invoke('downloadDataset', key),
+  cancelDownload: (key) => invoke('cancelDownload', key),
+  chooseTextSource: (kind) => invoke('chooseTextSource', kind),
+  onDatasetEvent: (cb) => listen<DatasetEvent>('aiw:dataset-event', cb),
 };
 
 contextBridge.exposeInMainWorld('aiw', api);

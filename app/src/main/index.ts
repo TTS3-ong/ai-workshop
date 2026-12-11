@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net } from 'electron';
 import { join } from 'node:path';
+import { DOWNLOADABLE } from '../shared/catalog';
 import { APP_NAME } from '../shared/types';
 import { EngineProcess } from './engine';
 import { Installer } from './installer';
@@ -31,12 +32,16 @@ export function loadView(win: BrowserWindow, view: 'launcher' | 'workshop'): Pro
 /** End-to-end test hooks, reachable from Playwright's app.evaluate(). Only with AIW_E2E=1 in development. */
 interface TestHooks {
   nextChosenFolder: string | null;
+  /** Answers the next "choose your own text" dialog. */
+  nextChosenPath: string | null;
+  /** Replaces catalog download URLs, by dataset key. */
+  datasetUrls: Record<string, string>;
   enginePid: () => number | undefined;
   shutdown: () => Promise<void>;
 }
 const testHooks: TestHooks | null =
   process.env.AIW_E2E === '1' && !app.isPackaged
-    ? { nextChosenFolder: null, enginePid: () => undefined, shutdown: async () => {} }
+    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, enginePid: () => undefined, shutdown: async () => {} }
     : null;
 if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
 
@@ -87,7 +92,7 @@ function broadcast(channel: string, payload: unknown) {
 function registerIpc(h: Handlers) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
-    'chooseDataDir', 'engineRequest', 'openWorkshop',
+    'chooseDataDir', 'engineRequest', 'openWorkshop', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
   ] as const;
   for (const name of simple) {
     ipcMain.handle(`aiw:${name}`, (_e, ...args: unknown[]) => (h[name] as (...a: unknown[]) => unknown)(...args));
@@ -138,6 +143,21 @@ app.whenReady().then(async () => {
     },
     openWorkshopWindow,
     broadcast,
+    fetch: net.fetch as unknown as typeof fetch, // respects the system's proxy settings
+    catalog: () => DOWNLOADABLE.map((d) => ({ ...d, url: testHooks?.datasetUrls[d.key] ?? d.url })),
+    chooseTextSource: async (kind) => {
+      if (testHooks && testHooks.nextChosenPath !== null) {
+        const p = testHooks.nextChosenPath;
+        testHooks.nextChosenPath = null;
+        return p;
+      }
+      const r = await dialog.showOpenDialog(
+        kind === 'file'
+          ? { properties: ['openFile'], filters: [{ name: 'Text files', extensions: ['txt'] }] }
+          : { properties: ['openDirectory'] },
+      );
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
   });
   handlers = h;
   registerIpc(h);

@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { createHandlers, type EngineLike, type HandlerDeps } from '../../src/main/ipc';
 import type { EngineOptions } from '../../src/main/engine';
 import type { CommandRunner } from '../../src/main/runner';
-import type { EngineState, InstallEvent, PresetSummary } from '../../src/shared/types';
+import type { DownloadableDataset } from '../../src/shared/catalog';
+import type { DatasetEvent, EngineState, InstallEvent, PresetSummary } from '../../src/shared/types';
 
 const preset = (key: string, name: string, params: number, status: 'fits' | 'tight' | 'too_big'): PresetSummary => ({
   key, name, params, blurb: '', batch_size: 4, block_size: 32,
@@ -32,7 +35,7 @@ class FakeEngine implements EngineLike {
 
 const noGpu: CommandRunner = async () => ({ code: -1, output: 'no nvidia-smi' });
 
-function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: InstallEvent) => void) => Promise<boolean> } = {}) {
+function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: InstallEvent) => void) => Promise<boolean>; catalog?: DownloadableDataset[] } = {}) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'aiw-ipc-'));
   const engines: FakeEngine[] = [];
   const broadcasts: [string, unknown][] = [];
@@ -49,6 +52,9 @@ function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: Instal
     chooseFolder: async () => '/chosen',
     openWorkshopWindow: async () => {},
     broadcast: (channel, payload) => broadcasts.push([channel, payload]),
+    fetch,
+    catalog: () => opts.catalog ?? [],
+    chooseTextSource: async (kind) => `/chosen-${kind}`,
   };
   if (opts.marker) {
     const marker = join(userDataDir, 'data', 'engine', 'engine.json');
@@ -169,9 +175,60 @@ describe('IPC handlers', () => {
       engineFactory: (o) => { const e = new FakeEngine(o); engines.push(e); return e; },
       installerFactory: () => ({ install: async () => true }),
       chooseFolder: async () => null, openWorkshopWindow: async () => {}, broadcast: () => {},
+      fetch, catalog: () => [], chooseTextSource: async () => null,
     });
     expect((await h.getLauncherState()).needsInstall).toBe(false);
     await h.startEngineIfInstalled();
     expect(engines[0].opts.python).toBe('/dev/python');
+  });
+});
+
+describe('datasets', () => {
+  const entry = (url: string): DownloadableDataset => ({ key: 'tiny', name: 'Tiny set', url, approxBytes: 10, blurb: '', license: '' });
+  function server(stall = false): Promise<{ url: string; close: () => void }> {
+    const srv = createServer((_q, res) => {
+      res.writeHead(200, { 'Content-Length': '200000' });
+      if (stall) res.write(Buffer.alloc(1000, 'b'));
+      else res.end(Buffer.alloc(200000, 'b'));
+    });
+    return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({
+      url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/x.txt`,
+      close: () => (srv.closeAllConnections(), srv.close()),
+    })));
+  }
+  const datasetEvents = (b: [string, unknown][]) => b.filter(([c]) => c === 'dataset-event').map(([, e]) => e as DatasetEvent);
+
+  test('downloadDataset: unknown key is refused', async () => {
+    const { h } = setup();
+    expect(await h.downloadDataset('nope')).toBe(false);
+  });
+
+  test("downloadDataset: events end with done and the file is in the engine's datasets folder", async () => {
+    const s = await server();
+    const { h, broadcasts, userDataDir } = setup({ catalog: [entry(s.url)] });
+    expect(await h.downloadDataset('tiny')).toBe(true);
+    s.close();
+    const ev = datasetEvents(broadcasts);
+    expect(ev.at(-1)).toEqual({ key: 'tiny', type: 'done' });
+    expect(ev.some((e) => e.type === 'progress')).toBe(true);
+    const file = join(userDataDir, 'data', 'workshop', 'datasets', 'tiny.txt');
+    expect(readFileSync(file).length).toBe(200000);
+  });
+
+  test('cancelDownload ends with a cancelled event', async () => {
+    const s = await server(true);
+    const { h, broadcasts, userDataDir } = setup({ catalog: [entry(s.url)] });
+    const running = h.downloadDataset('tiny');
+    while (!datasetEvents(broadcasts).some((e) => e.type === 'progress')) await new Promise((r) => setTimeout(r, 20));
+    await h.cancelDownload('tiny');
+    expect(await running).toBe(false);
+    s.close();
+    expect(datasetEvents(broadcasts).at(-1)).toEqual({ key: 'tiny', type: 'cancelled' });
+    expect(existsSync(join(userDataDir, 'data', 'workshop', 'datasets', 'tiny.txt'))).toBe(false);
+  });
+
+  test('chooseTextSource passes the kind through', async () => {
+    const { h } = setup();
+    expect(await h.chooseTextSource('folder')).toBe('/chosen-folder');
   });
 });

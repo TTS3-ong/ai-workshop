@@ -93,6 +93,13 @@ export interface LauncherState {
 }
 
 /** The API the UI gets as window.aiw (from the preload script). */
+/** Progress of a dataset download (Data step). */
+export type DatasetEvent =
+  | { key: string; type: 'progress'; receivedBytes: number; totalBytes: number | null }
+  | { key: string; type: 'done' }
+  | { key: string; type: 'error'; message: string }
+  | { key: string; type: 'cancelled' };
+
 export interface AiwApi {
   version: string;
   getLauncherState(): Promise<LauncherState>;
@@ -109,4 +116,10 @@ export interface AiwApi {
   onInstallEvent(cb: (e: InstallEvent) => void): () => void;
   /** The app is quitting and saving training progress. */
   onQuitting(cb: () => void): () => void;
+  /** Download a dataset from the catalog into the data folder. Resolves true when it is complete. */
+  downloadDataset(key: string): Promise<boolean>;
+  cancelDownload(key: string): Promise<void>;
+  /** Ask the user for their own text: one .txt file, or a folder of them. */
+  chooseTextSource(kind: 'file' | 'folder'): Promise<string | null>;
+  onDatasetEvent(cb: (e: DatasetEvent) => void): () => void;
 }

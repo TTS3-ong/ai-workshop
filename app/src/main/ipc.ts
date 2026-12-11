@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, statfsSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import type { DownloadableDataset } from '../shared/catalog';
 import type {
-  EngineMarker, EngineResponse, EngineState, InstallEvent, InstallStep, LauncherState, PresetSummary, Settings,
+  DatasetEvent, EngineMarker, EngineResponse, EngineState, InstallEvent, InstallStep, LauncherState, PresetSummary, Settings,
   ValidationResult,
 } from '../shared/types';
 import type { EngineOptions } from './engine';
+import { downloadFile } from './download';
 import { chooseTorch, detectGpu, type GpuInfo } from './hardware';
 import { needsInstall, readMarker, type InstallerDeps } from './installer';
 import { appPaths, type PathOptions } from './paths';
@@ -36,7 +38,10 @@ export interface HandlerDeps {
   installerFactory: (d: InstallerDeps) => { install(onEvent: (e: InstallEvent) => void, fromStep?: InstallStep): Promise<boolean> };
   chooseFolder: () => Promise<string | null>;
   openWorkshopWindow: () => Promise<void>;
-  broadcast: (channel: 'launcher-state' | 'install-event', payload: unknown) => void;
+  broadcast: (channel: 'launcher-state' | 'install-event' | 'dataset-event', payload: unknown) => void;
+  fetch: typeof fetch;
+  catalog: () => DownloadableDataset[];
+  chooseTextSource: (kind: 'file' | 'folder') => Promise<string | null>;
 }
 
 function diskFree(dir: string): number {
@@ -63,6 +68,7 @@ export function createHandlers(deps: HandlerDeps) {
   let installing = false;
   let nextSub = 1;
   const subs = new Map<number, () => void>();
+  const downloads = new Map<string, AbortController>();
 
   const paths = () => appPaths(settings, deps.pathOptions);
   const devPython = deps.pathOptions.isPackaged ? undefined : deps.env.enginePython;
@@ -221,8 +227,44 @@ export function createHandlers(deps: HandlerDeps) {
 
     openWorkshop: () => deps.openWorkshopWindow(),
 
-    /** Stops the engine gracefully (used when the app quits). */
-    shutdown: () => stopEngine(),
+    async downloadDataset(key: string): Promise<boolean> {
+      const entry = deps.catalog().find((d) => d.key === key);
+      if (!entry || downloads.has(key)) return false;
+      const ac = new AbortController();
+      downloads.set(key, ac);
+      const send = (e: DatasetEvent) => deps.broadcast('dataset-event', e);
+      const dir = join(paths().workshopDataDir, 'datasets');
+      let last = 0;
+      try {
+        mkdirSync(dir, { recursive: true });
+        await downloadFile(deps.fetch, entry.url, join(dir, `${key}.txt`), (receivedBytes, totalBytes) => {
+          const now = Date.now();
+          if (now - last < 250 && receivedBytes !== totalBytes) return;
+          last = now;
+          send({ key, type: 'progress', receivedBytes, totalBytes });
+        }, ac.signal);
+        send({ key, type: 'done' });
+        return true;
+      } catch (err) {
+        if (ac.signal.aborted) send({ key, type: 'cancelled' });
+        else send({ key, type: 'error', message: err instanceof Error ? err.message : String(err) });
+        return false;
+      } finally {
+        downloads.delete(key);
+      }
+    },
+
+    async cancelDownload(key: string): Promise<void> {
+      downloads.get(key)?.abort();
+    },
+
+    chooseTextSource: (kind: 'file' | 'folder') => deps.chooseTextSource(kind),
+
+    /** Stops downloads and the engine gracefully (used when the app quits). */
+    shutdown: () => {
+      for (const ac of downloads.values()) ac.abort();
+      return stopEngine();
+    },
 
     /** For end-to-end tests only. */
     enginePid: () => engine?.pid,
