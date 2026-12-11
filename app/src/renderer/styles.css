@@ -147,8 +147,56 @@ input[type='range'] { accent-color: var(--amber); }
 select { font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 140px; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; }
 
-/* ---- workshop (placeholder) -------------------------------------------- */
-.workshop { padding: 40px; }
+/* ---- workshop ----------------------------------------------------------- */
+.small { font-size: 13px; }
+.workshop { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
+
+/* The sidebar is the guided path: numbered stops joined by one line. */
+.path { border-right: 1px solid var(--line); padding: 22px 16px 22px 20px; display: flex; flex-direction: column; gap: 18px; }
+.path header h1 { font-size: 20px; }
+.path ol { list-style: none; margin: 0; padding: 0; position: relative; }
+.path ol::before { content: ''; position: absolute; left: 13px; top: 14px; bottom: 40px; width: 2px; background: var(--line); }
+.path li button {
+  position: relative; width: 100%; text-align: left; background: none; border: none; border-radius: 8px;
+  display: grid; grid-template-columns: 28px 1fr; column-gap: 12px; padding: 7px 8px 7px 0;
+}
+.path li button:hover:not(:disabled) { background: var(--panel); }
+.path li button:disabled { opacity: 1; }
+.path .num {
+  grid-row: span 2; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--ink); border: 2px solid var(--line); font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.path .title { font-weight: 500; }
+.path .note { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+.path li.locked .title { color: var(--muted); }
+.path li.done .num { background: var(--amber-dim); border-color: var(--amber); color: var(--amber); }
+.path li.current .num { background: var(--amber); border-color: var(--amber); color: #1a1407; }
+.path li.current .title { color: var(--text); font-weight: 600; }
+.runs-link {
+  margin-top: auto; text-align: left; background: none; border: 1px solid var(--line); border-radius: 8px;
+  display: grid; gap: 2px; padding: 10px 12px; font-weight: 500;
+}
+.runs-link.current { border-color: var(--amber); }
+
+.stage { padding: 24px 32px 40px; overflow: auto; max-height: 100vh; }
+.engine-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px;
+  padding: 10px 14px; border: 1px solid var(--error); border-radius: 8px; color: var(--error);
+}
+
+.step-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+.workshop .step-head h2 { font-size: 24px; font-weight: 600; color: var(--text); margin: 0; }
+.step-body { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 28px; align-items: start; }
+.learn-hidden .step-body { grid-template-columns: 1fr; }
+.learn { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; max-width: 62ch; }
+.learn h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--amber); }
+.learn p { margin: 0 0 10px; color: #cdd3dd; line-height: 1.6; }
+.learn svg { display: block; width: 100%; height: auto; margin: 6px 0 12px; }
+.do { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.do h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.error-text { color: var(--error); margin: 0; }
+.row-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

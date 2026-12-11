@@ -22,7 +22,6 @@ test('Start Workshop opens the workshop window; closing it brings the launcher b
   const workshop = await opened;
   await expect(workshop.getByRole('heading', { name: 'Workshop' })).toBeVisible();
   await expect(workshop.getByText('Connected to the engine (cpu)')).toBeVisible({ timeout: 30_000 });
-  await expect(workshop.getByText('The guided steps arrive in the next version.')).toBeVisible();
 
   const visible = () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ url: w.webContents.getURL(), shown: w.isVisible() })));

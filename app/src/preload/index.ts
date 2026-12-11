@@ -43,6 +43,7 @@ const api: AiwApi = {
   cancelDownload: (key) => invoke('cancelDownload', key),
   chooseTextSource: (kind) => invoke('chooseTextSource', kind),
   onDatasetEvent: (cb) => listen<DatasetEvent>('aiw:dataset-event', cb),
+  showLauncher: () => invoke('showLauncher'),
 };
 
 contextBridge.exposeInMainWorld('aiw', api);

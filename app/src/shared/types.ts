@@ -122,4 +122,6 @@ export interface AiwApi {
   /** Ask the user for their own text: one .txt file, or a folder of them. */
   chooseTextSource(kind: 'file' | 'folder'): Promise<string | null>;
   onDatasetEvent(cb: (e: DatasetEvent) => void): () => void;
+  /** Show and focus the launcher window (e.g. to restart a stopped engine). */
+  showLauncher(): Promise<void>;
 }

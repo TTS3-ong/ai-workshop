@@ -105,6 +105,10 @@ function registerIpc(h: Handlers) {
     return id;
   });
   ipcMain.handle('aiw:unsubscribe', (_e, id: number) => h.unsubscribe(id));
+  ipcMain.handle('aiw:showLauncher', () => {
+    launcher?.show();
+    launcher?.focus();
+  });
 }
 
 app.on('second-instance', () => {
