@@ -237,3 +237,22 @@ textarea:focus-visible, input[type='text']:focus-visible, input[type='number']:f
 .tokens li.odd { background: var(--line); }
 .tokens .tok { font: 14px/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; white-space: pre; }
 .tokens .id { font-size: 10.5px; color: var(--muted); }
+
+.sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.size { display: flex; flex-direction: column; gap: 6px; }
+.size p { margin: 0; }
+.size.picked { border-color: var(--amber); }
+.size.too-big { opacity: 0.6; }
+.size-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.size-head h3 { margin: 0; }
+.params { font-weight: 600; color: var(--amber); }
+.shape { color: #cdd3dd; }
+.fit { font-size: 13px; }
+.fit.fits { color: #8fd19e; }
+.fit.tight { color: var(--amber); }
+.fit.too-big { color: var(--error); }
+.small { font-size: 13px; }
+details > summary { cursor: pointer; font-weight: 500; }
+.custom-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 16px; margin: 6px 0 12px; }
+.custom-grid input { width: 90px; }
+.preview.code { max-height: 360px; white-space: pre; font-size: 12px; }

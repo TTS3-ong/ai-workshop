@@ -401,3 +401,8 @@ def test_shutdown_calls_hook(tmp_path):
     with TestClient(create_app(tmp_path, on_shutdown=lambda: called.append(1)), base_url=BASE) as c:
         assert c.post("/shutdown").json() == {"status": "shutting_down"}
     assert called == [1]
+
+
+def test_presets_show_their_shape(client):
+    tiny = client.get("/presets?vocab_size=65").json()[0]
+    assert {"n_layer": 4, "n_head": 4, "n_embd": 128, "block_size": 128}.items() <= tiny.items()

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { DraftContext, NavContext } from './context';
 import { DataStep } from './DataStep';
 import { EngineBanner } from './EngineBanner';
+import { ModelStep } from './ModelStep';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
 import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
@@ -33,6 +34,7 @@ function choiceOf(key: StepKey, d: Draft): string | null {
 function stepView(key: StepKey): ReactNode {
   if (key === 'data') return <DataStep />;
   if (key === 'tokenizer') return <TokenizerStep />;
+  if (key === 'model') return <ModelStep />;
   const title = key === 'runs' ? 'Runs' : PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }

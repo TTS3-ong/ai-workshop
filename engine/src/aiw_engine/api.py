@@ -368,6 +368,9 @@ def create_app(
                     "block_size": p.block_size,
                     "fit": assess(cfg, hw(), p.batch_size, memory_fraction).to_dict(),
                     "suggested_steps": suggested_steps(cfg, p.batch_size),
+                    "n_layer": p.n_layer,
+                    "n_head": p.n_head,
+                    "n_embd": p.n_embd,
                 }
             )
         return out
