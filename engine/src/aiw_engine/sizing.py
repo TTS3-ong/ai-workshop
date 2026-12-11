@@ -82,9 +82,10 @@ class Fit:
         }
 
 
-def assess(cfg: ModelConfig, hw: HardwareInfo, batch_size: int) -> Fit:
+def assess(cfg: ModelConfig, hw: HardwareInfo, batch_size: int, memory_fraction: float = 1.0) -> Fit:
+    """memory_fraction: the share of memory the user lets the app use (settings)."""
     needed = estimate_train_memory(cfg, batch_size, hw.device)
-    available = available_memory(hw)
+    available = int(available_memory(hw) * memory_fraction)
     if needed <= 0.8 * available:
         status = "fits"
     elif needed <= 0.95 * available:

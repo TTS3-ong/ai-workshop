@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import math
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
+from urllib.parse import parse_qs
 
 import torch
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
@@ -142,6 +144,35 @@ class OriginGuard:
         await self.app(scope, receive, send)
 
 
+class TokenGuard:
+    """Require the per-launch secret token on every request.
+
+    HTTP: header X-AIW-Token. WebSocket: query ?token= (browsers' WebSocket API
+    can't set headers). Only the desktop app knows the token.
+    """
+
+    def __init__(self, app, token: str):
+        self.app = app
+        self.token = token.encode()
+
+    def _ok(self, value: bytes | None) -> bool:
+        return value is not None and hmac.compare_digest(value, self.token)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            if not self._ok(dict(scope.get("headers") or []).get(b"x-aiw-token")):
+                response = JSONResponse({"error": "Missing or wrong engine token."}, status_code=401)
+                await response(scope, receive, send)
+                return
+        elif scope["type"] == "websocket":
+            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+            token = query.get("token", [None])[0]
+            if not self._ok(token.encode() if token is not None else None):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
 class TrainingManager:
     """Runs at most one training job (or speed test) at a time."""
 
@@ -201,7 +232,13 @@ class TrainingManager:
 
 
 # --- app ------------------------------------------------------------------------
-def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI:
+def create_app(
+    data_dir: Path,
+    allowed_origins: tuple[str, ...] = (),
+    token: str | None = None,
+    on_shutdown: Callable[[], None] | None = None,
+    memory_fraction: float = 1.0,
+) -> FastAPI:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     store = RunStore(data_dir / "runs")
@@ -218,9 +255,13 @@ def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI
         await asyncio.to_thread(manager.shutdown, SHUTDOWN_TIMEOUT)
 
     app = FastAPI(title="AI Workshop Engine", version=__version__, lifespan=lifespan)
+    if token:
+        app.add_middleware(TokenGuard, token=token)
     app.add_middleware(OriginGuard, allowed_origins=tuple(allowed_origins))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
     app.state.data_dir = str(data_dir)
+    app.state.token = token
+    app.state.request_shutdown = on_shutdown or (lambda: None)
     hw_cache: dict[str, HardwareInfo] = {"hw": probe(data_dir)}
     # At most one model kept for text generation: run_id -> (checkpoint signature, device, model)
     model_cache: dict[str, tuple[tuple[int, int], str, GPT]] = {}
@@ -247,6 +288,12 @@ def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI
     def health():
         return {"status": "ok", "version": __version__}
 
+    @app.post("/shutdown")
+    def shutdown():
+        """Ask the engine to exit. A running job is stopped and checkpointed first."""
+        app.state.request_shutdown()
+        return {"status": "shutting_down"}
+
     @app.get("/hardware")
     def hardware():
         hw_cache["hw"] = probe(data_dir)
@@ -265,7 +312,7 @@ def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI
                     "blurb": p.blurb,
                     "batch_size": p.batch_size,
                     "block_size": p.block_size,
-                    "fit": assess(cfg, hw(), p.batch_size).to_dict(),
+                    "fit": assess(cfg, hw(), p.batch_size, memory_fraction).to_dict(),
                 }
             )
         return out
@@ -276,7 +323,7 @@ def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI
             raise ApiError(404, f"Unknown model size '{key}'.")
         p = PRESETS[key]
         cfg = p.model_config(vocab_size)
-        fit = assess(cfg, hw(), p.batch_size)
+        fit = assess(cfg, hw(), p.batch_size, memory_fraction)
         if fit.status == "too_big":
             # Never run real steps for a size that could freeze the computer.
             return {
@@ -332,7 +379,7 @@ def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI
             train["max_steps"] = suggested_steps(cfg, train["batch_size"])
         tc = TrainConfig.from_dict(train)
 
-        fit = assess(cfg, hw(), tc.batch_size)
+        fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
 

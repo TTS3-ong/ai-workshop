@@ -290,3 +290,30 @@ def test_foreign_origin_is_rejected(client):
     r = client.post(f"/runs/{rid}/start", headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
     assert client.get(f"/runs/{rid}").json()["status"] == "created"
+
+
+# ---- plan 2: token, shutdown ---------------------------------------------------
+def test_token_required_when_set(tmp_path):
+    with TestClient(create_app(tmp_path, token="s3cret"), base_url=BASE) as c:
+        assert c.get("/health").status_code == 401
+        assert c.get("/health", headers={"X-AIW-Token": "wrong"}).status_code == 401
+        r = c.get("/health", headers={"X-AIW-Token": "s3cret"})
+        assert r.status_code == 200
+
+
+def test_websocket_needs_token(tmp_path):
+    from starlette.websockets import WebSocketDisconnect
+
+    with TestClient(create_app(tmp_path, token="s3cret"), base_url=BASE) as c:
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("ws://127.0.0.1/runs/x/events") as ws:
+                ws.receive_json()
+        with c.websocket_connect("ws://127.0.0.1/runs/x/events?token=s3cret"):
+            pass
+
+
+def test_shutdown_calls_hook(tmp_path):
+    called = []
+    with TestClient(create_app(tmp_path, on_shutdown=lambda: called.append(1)), base_url=BASE) as c:
+        assert c.post("/shutdown").json() == {"status": "shutting_down"}
+    assert called == [1]

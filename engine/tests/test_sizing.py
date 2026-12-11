@@ -59,3 +59,10 @@ def test_cuda_large_fits_and_xl_trainable_on_12gb():
 def test_cpu_estimate_is_larger_than_cuda_estimate():
     cfg = PRESETS["large"].model_config(8192)
     assert estimate_train_memory(cfg, 8, "cpu") > estimate_train_memory(cfg, 8, "cuda")
+
+
+def test_memory_fraction_reduces_available():
+    p = PRESETS["tiny"]
+    full = assess(p.model_config(65), hw(8), p.batch_size)
+    half = assess(p.model_config(65), hw(8), p.batch_size, 0.5)
+    assert half.available_bytes == full.available_bytes // 2 and "4.0 GB" in half.reason
