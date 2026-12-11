@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { appPaths } from '../../src/main/paths';
+import { appPaths, repoRootFromMain } from '../../src/main/paths';
 import { defaultSettings, loadSettings, saveSettings, validateSettings } from '../../src/main/settings';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'aiw-settings-'));
@@ -94,5 +94,11 @@ describe('appPaths', () => {
     expect(p.venvPython).toBe(join('/data', 'engine', '.venv', 'Scripts', 'python.exe'));
     expect(p.engineSource).toBe(join('/res', 'engine'));
     expect(p.uvCandidates).toEqual([join('/res', 'bin', 'uv.exe'), 'uv']);
+  });
+});
+
+describe('repoRootFromMain', () => {
+  test('finds the repository from the built main-process folder, however the app was started', () => {
+    expect(repoRootFromMain(join('/x', 'app', 'out', 'main'))).toBe(join('/x'));
   });
 });

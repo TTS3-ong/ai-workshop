@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { APP_NAME } from '../shared/types';
 import { EngineProcess } from './engine';
 import { Installer } from './installer';
 import { createHandlers, type Handlers } from './ipc';
+import { repoRootFromMain } from './paths';
 import { realRunner } from './runner';
 
 // Tests (and power users) can point the app at a separate user-data folder.
@@ -105,7 +106,7 @@ app.whenReady().then(async () => {
     pathOptions: {
       resourcesPath: process.resourcesPath,
       isPackaged: app.isPackaged,
-      repoRoot: resolve(app.getAppPath(), '..'),
+      repoRoot: repoRootFromMain(__dirname),
     },
     run: realRunner,
     platform: process.platform,

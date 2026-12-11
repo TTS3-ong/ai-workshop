@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Settings } from '../shared/types';
 
 export interface PathOptions {
@@ -27,3 +27,12 @@ export function appPaths(settings: Settings, opts: PathOptions) {
 }
 
 export type AppPaths = ReturnType<typeof appPaths>;
+
+/**
+ * The repository root in development, from the folder of the built main
+ * process (`<repo>/app/out/main`). app.getAppPath() is no use here: it depends
+ * on how Electron was started.
+ */
+export function repoRootFromMain(mainDir: string): string {
+  return resolve(mainDir, '..', '..', '..');
+}
