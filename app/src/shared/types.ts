@@ -16,6 +16,8 @@ export type ValidationResult = { ok: true } | { ok: false; field: keyof Settings
 
 /** Graphics card found before the engine is installed. */
 export interface GpuInfo {
+  /** NVIDIA compute capability, e.g. 8.6; null when the driver can't tell. */
+  computeCapability?: number | null;
   kind: 'nvidia' | 'apple' | 'none';
   name: string | null;
   vramBytes: number | null;

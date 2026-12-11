@@ -32,7 +32,7 @@ class FakeEngine implements EngineLike {
 
 const noGpu: CommandRunner = async () => ({ code: -1, output: 'no nvidia-smi' });
 
-function setup(opts: { marker?: boolean; install?: (onEvent: (e: InstallEvent) => void) => Promise<boolean> } = {}) {
+function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: InstallEvent) => void) => Promise<boolean> } = {}) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'aiw-ipc-'));
   const engines: FakeEngine[] = [];
   const broadcasts: [string, unknown][] = [];
@@ -53,7 +53,7 @@ function setup(opts: { marker?: boolean; install?: (onEvent: (e: InstallEvent) =
   if (opts.marker) {
     const marker = join(userDataDir, 'data', 'engine', 'engine.json');
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }));
+    writeFileSync(marker, JSON.stringify({ variant: typeof opts.marker === 'string' ? opts.marker : 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }));
   }
   return { h: createHandlers(deps), engines, broadcasts, userDataDir };
 }
@@ -122,6 +122,41 @@ describe('IPC handlers', () => {
     expect(broadcasts).toContainEqual(['install-event', ev]);
     expect(engines[0]?.state.status).toBe('ready');
     expect(broadcasts.some(([c]) => c === 'launcher-state')).toBe(true);
+  });
+
+  test('after a successful install the launcher leaves the setup screen before the engine is ready', async () => {
+    let dir = '';
+    const { h, broadcasts, userDataDir } = setup({
+      install: async () => {
+        const marker = join(dir, 'data', 'engine', 'engine.json');
+        mkdirSync(dirname(marker), { recursive: true });
+        writeFileSync(marker, JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }));
+        return true;
+      },
+    });
+    dir = userDataDir;
+    await h.installEngine();
+    const states = broadcasts.filter(([c]) => c === 'launcher-state').map(([, s]) => s as { needsInstall: boolean; engine: EngineState });
+    const firstAfterSetup = states.find((s) => !s.needsInstall);
+    expect(firstAfterSetup?.engine.status).not.toBe('ready');
+    expect(states.at(-1)?.engine.status).toBe('ready');
+  });
+
+  test('saving settings shows the engine as restarting, not ready', async () => {
+    const { h, broadcasts } = setup({ marker: true });
+    await h.startEngineIfInstalled();
+    broadcasts.length = 0;
+    await h.saveSettings({ ...(await h.getSettings()), cpuThreads: 1 });
+    const states = broadcasts.filter(([c]) => c === 'launcher-state').map(([, s]) => s as { engine: EngineState });
+    expect(states[0]?.engine.status).not.toBe('ready');
+    expect(states.at(-1)?.engine.status).toBe('ready');
+  });
+
+  test('an installed engine of another build still starts (no forced reinstall)', async () => {
+    const { h, engines } = setup({ marker: 'cu130' }); // e.g. nvidia-smi failed today
+    const s = await h.startEngineIfInstalled();
+    expect(s.needsInstall).toBe(false);
+    expect(engines[0]?.state.status).toBe('ready');
   });
 
   test('dev engine python skips setup', async () => {

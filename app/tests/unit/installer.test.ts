@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { describe, expect, test } from 'vitest';
-import { Installer, needsInstall, readMarker, type InstallEvent } from '../../src/main/installer';
+import { Installer, needsInstall, readMarker, VERIFY_SCRIPT, type InstallEvent } from '../../src/main/installer';
 import { appPaths } from '../../src/main/paths';
 import type { RunOptions } from '../../src/main/runner';
 import type { TorchChoice } from '../../src/shared/types';
@@ -84,6 +85,37 @@ describe('Installer', () => {
     expect(err.type === 'error' && err.message).toContain('NVIDIA driver');
   });
 
+  test('every uv call keeps its download cache in the data folder and ignores user uv config', async () => {
+    const s = setup();
+    await s.installer.install(s.onEvent);
+    for (const c of s.calls.filter((c) => c.cmd === '/bin/uv')) {
+      expect(c.opts.env).toMatchObject({ UV_CACHE_DIR: s.paths.cacheDir, UV_NO_CONFIG: '1' });
+    }
+    expect(s.paths.cacheDir).toBe(join(dirname(s.paths.engineDir), 'cache'));
+  });
+
+  test('the final check reports no CUDA when the GPU is visible but cannot run a kernel', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aiw-fake-torch-'));
+    mkdirSync(join(dir, 'torch'));
+    writeFileSync(join(dir, 'torch', '__init__.py'), [
+      '__version__ = "9.9"',
+      'class cuda:',
+      '    @staticmethod',
+      '    def is_available(): return True',
+      'class backends:',
+      '    class mps:',
+      '        @staticmethod',
+      '        def is_available(): return False',
+      'def ones(*a, device="cpu"):',
+      '    if device == "cuda": raise RuntimeError("CUDA error: no kernel image is available for execution on the device")',
+      '    raise AssertionError("unused")',
+    ].join('\n'));
+    writeFileSync(join(dir, 'aiw_engine.py'), '__version__ = "0.1.0"\n');
+    const r = spawnSync('python3', ['-c', VERIFY_SCRIPT], { env: { ...process.env, PYTHONPATH: dir }, encoding: 'utf8' });
+    const line = r.stdout.trim().split('\n').at(-1) ?? '';
+    expect(JSON.parse(line)).toMatchObject({ cuda: false });
+  });
+
   test('Apple build that cannot use the GPU fails verify', async () => {
     const s = setup({ variant: 'mps', indexUrl: null, supported: true, note: null });
     expect(await s.installer.install(s.onEvent)).toBe(false);
@@ -128,8 +160,7 @@ describe('marker helpers', () => {
 
   test('needsInstall', () => {
     const m = { variant: 'cpu', torchVersion: '2', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' };
-    expect(needsInstall(null, CPU)).toBe(true);
-    expect(needsInstall(m, CPU)).toBe(false);
-    expect(needsInstall(m, { ...CPU, variant: 'cu128' })).toBe(true);
+    expect(needsInstall(null)).toBe(true);
+    expect(needsInstall(m)).toBe(false);
   });
 });

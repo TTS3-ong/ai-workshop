@@ -91,7 +91,7 @@ export function createHandlers(deps: HandlerDeps) {
       torch,
       marker: m,
       system: { ramBytes: totalmem(), cpuCores: cpus().length, diskFreeBytes: diskFree(settings.dataDir) },
-      needsInstall: torch.supported ? needsInstall(m, torch) : true,
+      needsInstall: torch.supported ? needsInstall(m) : true,
       engine: engine?.state ?? { status: 'stopped' },
       hardware,
       presets: Array.isArray(presets) ? presets : null,
@@ -116,8 +116,8 @@ export function createHandlers(deps: HandlerDeps) {
     });
     engine = e;
     e.onStateChange((s) => {
-      // Tell the UI when the engine stops unexpectedly (or finishes starting).
-      if (engine === e && (s.status === 'crashed' || s.status === 'ready')) void pushState();
+      // Keep the launcher in step with the engine: starting, ready, crashed.
+      if (engine === e) void pushState();
     });
     await e.start();
   }
@@ -157,7 +157,10 @@ export function createHandlers(deps: HandlerDeps) {
         const uv = p.uvCandidates.find((c) => !isAbsolute(c) || existsSync(c)) ?? 'uv';
         const installer = deps.installerFactory({ run: deps.run, uv, paths: p, choice: torch });
         const ok = await installer.install((e) => deps.broadcast('install-event', e), fromStep);
-        if (ok) await startEngine();
+        if (ok) {
+          await pushState(); // leave the setup screen now; the engine takes a while to start
+          await startEngine();
+        }
         await pushState();
         return ok;
       } finally {
@@ -185,7 +188,8 @@ export function createHandlers(deps: HandlerDeps) {
       settings = { ...next };
       if (changed && engine) {
         await stopEngine();
-        if (!(await launcherState()).needsInstall) await startEngine();
+        const s = await pushState(); // no longer ready while it restarts
+        if (!s.needsInstall) await startEngine();
         await pushState();
       } else if (changed) {
         await pushState();

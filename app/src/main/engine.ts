@@ -69,6 +69,7 @@ export class EngineProcess {
     this.stopping = false;
     this.log = [];
     this.port = await freePort();
+    if ((this.state as EngineState).status !== 'starting') return this.state; // stopped meanwhile
     this.token = randomBytes(32).toString('hex');
 
     const args = ['-m', 'aiw_engine', '--port', String(this.port), '--data-dir', this.opts.dataDir,
@@ -101,10 +102,10 @@ export class EngineProcess {
 
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 60_000);
     while (Date.now() < deadline) {
-      if (this.child !== child) return this.state; // exited during start
+      if (this.child !== child || this.stopping) return this.state; // exited or stopped during start
       try {
         const r = await fetch(this.url('/health'), { headers: { 'X-AIW-Token': this.token } });
-        if (r.ok) {
+        if (r.ok && !this.stopping) {
           const body = (await r.json()) as { version?: string };
           this.setState({ status: 'ready', port: this.port, version: String(body.version ?? '') });
           return this.state;
@@ -180,6 +181,12 @@ export class EngineProcess {
       return;
     }
     this.stopping = true;
+    if (this.state.status === 'starting') {
+      // Nothing to save yet, and it can't hear /shutdown before it listens.
+      child.kill();
+      await this.exited;
+      return;
+    }
     this.closeSockets(); // open sockets would delay the engine's shutdown
     try {
       await fetch(this.url('/shutdown'), { method: 'POST', headers: { 'X-AIW-Token': this.token } });

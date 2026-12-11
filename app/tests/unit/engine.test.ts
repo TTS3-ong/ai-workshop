@@ -65,6 +65,18 @@ describe.skipIf(!existsSync(PYTHON))('EngineProcess (real engine)', () => {
     expect(await portOpen(s.port)).toBe(false);
   });
 
+  test('stopping while the engine is still starting is quick and it stays stopped', async () => {
+    const e = make();
+    const starting = e.start();
+    await new Promise((r) => setTimeout(r, 300)); // Python is still importing
+    const t0 = Date.now();
+    await e.stop();
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect((await starting).status).toBe('stopped');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(e.state.status).toBe('stopped');
+  });
+
   test('request while stopped is 503', async () => {
     const r = await make().request('GET', '/health');
     expect(r.status).toBe(503);

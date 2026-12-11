@@ -24,7 +24,9 @@ export function Launcher() {
 
   const runInstall = async (fromStep?: Parameters<typeof window.aiw.installEngine>[0]) => {
     setInstall({ phase: 'running', index: 1, label: 'Preparing', log: [] });
-    await window.aiw.installEngine(fromStep);
+    const ok = await window.aiw.installEngine(fromStep);
+    // Refused (another install is running): no events came, so drop the placeholder view.
+    if (!ok) setInstall((p) => (p?.phase === 'running' && p.label === 'Preparing' ? null : p));
   };
   const restart = async () => {
     setBusy(true);

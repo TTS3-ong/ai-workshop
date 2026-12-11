@@ -10,6 +10,10 @@ import { realRunner } from './runner';
 // Tests (and power users) can point the app at a separate user-data folder.
 if (process.env.AIW_USER_DATA) app.setPath('userData', process.env.AIW_USER_DATA);
 
+// One copy per data folder: two would fight over the engine install and the runs.
+const isPrimary = app.requestSingleInstanceLock();
+if (!isPrimary) app.exit(0);
+
 function secureWebPreferences(): Electron.WebPreferences {
   return {
     preload: join(__dirname, '../preload/index.js'),
@@ -98,7 +102,16 @@ function registerIpc(h: Handlers) {
   ipcMain.handle('aiw:unsubscribe', (_e, id: number) => h.unsubscribe(id));
 }
 
+app.on('second-instance', () => {
+  const win = workshop ?? launcher;
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
 app.whenReady().then(async () => {
+  if (!isPrimary) return;
   const userDataDir = app.getPath('userData');
   const h = createHandlers({
     settingsFile: join(userDataDir, 'settings.json'),

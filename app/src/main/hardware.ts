@@ -11,15 +11,17 @@ export async function detectGpu(run: CommandRunner, platform: NodeJS.Platform, a
   if (platform === 'darwin' && arch === 'arm64') {
     return { kind: 'apple', name: 'Apple Silicon GPU', vramBytes: null, driverVersion: null };
   }
-  const r = await run('nvidia-smi', ['--query-gpu=name,memory.total,driver_version', '--format=csv,noheader,nounits'], {
-    timeoutMs: 15_000,
-  });
+  const query = (fields: string) =>
+    run('nvidia-smi', [`--query-gpu=${fields}`, '--format=csv,noheader,nounits'], { timeoutMs: 15_000 });
+  let r = await query('name,memory.total,driver_version,compute_cap');
+  if (r.code !== 0) r = await query('name,memory.total,driver_version'); // drivers older than ~510
   if (r.code !== 0) return NONE;
   const first = r.output.split(/\r?\n/).find((l) => l.trim().length) ?? '';
-  const [name, mib, driver] = first.split(',').map((s) => s.trim());
+  const [name, mib, driver, cap] = first.split(',').map((s) => s.trim());
   const memory = Number(mib);
   if (!name || !driver || !Number.isFinite(memory) || !/^\d+(\.\d+)*$/.test(driver)) return NONE;
-  return { kind: 'nvidia', name, vramBytes: memory * 1024 ** 2, driverVersion: driver };
+  const computeCapability = cap !== undefined && /^\d+\.\d+$/.test(cap) ? Number(cap) : null;
+  return { kind: 'nvidia', name, vramBytes: memory * 1024 ** 2, driverVersion: driver, computeCapability };
 }
 
 /** "572.16" >= 570? Only the major number matters for these thresholds. */
@@ -38,6 +40,8 @@ const CUDA_BUILDS: { variant: 'cu130' | 'cu128' | 'cu126'; minDriver: number }[]
   { variant: 'cu126', minDriver: 560 },
 ];
 const OLDEST_DRIVER = 560;
+/** CUDA 12.8+ builds no longer include kernels for cards older than Turing (compute capability 7.5). */
+const NEWEST_BUILD_FOR_OLD_CARDS = 'cu126';
 
 export function chooseTorch(gpu: GpuInfo, platform: NodeJS.Platform, arch: string, overrideIndexUrl?: string): TorchChoice {
   const choice = pick(gpu, platform, arch);
@@ -55,7 +59,9 @@ function pick(gpu: GpuInfo, platform: NodeJS.Platform, arch: string): TorchChoic
   }
   if (platform === 'darwin') return { variant: 'mps', indexUrl: null, supported: true, note: null };
   if (gpu.kind === 'nvidia' && gpu.driverVersion) {
-    for (const b of CUDA_BUILDS) {
+    const oldCard = gpu.computeCapability != null && gpu.computeCapability < 7.5;
+    const builds = oldCard ? CUDA_BUILDS.filter((b) => b.variant === NEWEST_BUILD_FOR_OLD_CARDS) : CUDA_BUILDS;
+    for (const b of builds) {
       if (driverAtLeast(gpu.driverVersion, b.minDriver)) {
         return { variant: b.variant, indexUrl: PYTORCH_INDEX + b.variant, supported: true, note: null };
       }

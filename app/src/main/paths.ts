@@ -16,6 +16,7 @@ export function appPaths(settings: Settings, opts: PathOptions) {
   const venvDir = join(engineDir, '.venv');
   return {
     pythonDir: join(settings.dataDir, 'python'),
+    cacheDir: join(settings.dataDir, 'cache'),
     engineDir,
     venvDir,
     venvPython: win ? join(venvDir, 'Scripts', 'python.exe') : join(venvDir, 'bin', 'python'),

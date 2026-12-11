@@ -9,9 +9,17 @@ export const STEPS: InstallStep[] = ['python', 'venv', 'torch', 'engine', 'verif
 const PYTHON_VERSION = '3.12';
 const LOG_TAIL = 40;
 
-const VERIFY_SCRIPT =
-  'import json, torch, aiw_engine; print(json.dumps({"torch": torch.__version__, "engine": aiw_engine.__version__, ' +
-  '"cuda": torch.cuda.is_available(), "mps": torch.backends.mps.is_available()}))';
+/** Runs a real CUDA operation: is_available() is also true for cards this build has no kernels for. */
+export const VERIFY_SCRIPT = [
+  'import json, torch, aiw_engine',
+  'def cuda_works():',
+  '    try:',
+  '        return torch.cuda.is_available() and (torch.ones(1, device="cuda") + 1).item() == 2',
+  '    except Exception:',
+  '        return False',
+  'print(json.dumps({"torch": torch.__version__, "engine": aiw_engine.__version__,',
+  '                  "cuda": cuda_works(), "mps": torch.backends.mps.is_available()}))',
+].join('\n');
 
 export function readMarker(markerFile: string): EngineMarker | null {
   try {
@@ -29,8 +37,13 @@ export function readMarker(markerFile: string): EngineMarker | null {
   }
 }
 
-export function needsInstall(marker: EngineMarker | null, choice: TorchChoice): boolean {
-  return marker === null || marker.variant !== choice.variant;
+/**
+ * Setup is needed only when there is no working installation. A different
+ * build than today's choice is not a reason: GPU detection can fail for a
+ * while (e.g. after a driver update), and a reinstall deletes a working setup.
+ */
+export function needsInstall(marker: EngineMarker | null): boolean {
+  return marker === null;
 }
 
 class StepFailed extends Error {}
@@ -96,7 +109,7 @@ export class Installer {
 
   private async runStep(step: InstallStep, onLine: (l: string) => void): Promise<EngineMarker | null> {
     const { run, uv, paths, choice } = this.deps;
-    const env = { UV_PYTHON_INSTALL_DIR: paths.pythonDir, UV_NO_PROGRESS: '1' };
+    const env = { UV_PYTHON_INSTALL_DIR: paths.pythonDir, UV_CACHE_DIR: paths.cacheDir, UV_NO_CONFIG: '1', UV_NO_PROGRESS: '1' };
     const exec = async (cmd: string, args: string[]) => {
       const r = await run(cmd, args, { env, onLine });
       if (r.code !== 0) {

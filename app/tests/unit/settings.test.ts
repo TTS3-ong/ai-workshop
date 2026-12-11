@@ -79,6 +79,7 @@ describe('appPaths', () => {
     const p = appPaths(s, { resourcesPath: '/res', isPackaged: false, repoRoot: '/repo', platform: 'linux' });
     expect(p).toEqual({
       pythonDir: join('/data', 'python'),
+      cacheDir: join('/data', 'cache'),
       engineDir: join('/data', 'engine'),
       venvDir: join('/data', 'engine', '.venv'),
       venvPython: join('/data', 'engine', '.venv', 'bin', 'python'),
