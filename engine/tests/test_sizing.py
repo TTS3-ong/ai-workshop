@@ -47,3 +47,15 @@ def test_assess_cpu_uses_half_ram():
 def test_memory_grows_with_batch():
     cfg = PRESETS["small"].model_config(65)
     assert estimate_train_memory(cfg, 64) > estimate_train_memory(cfg, 8)
+
+
+def test_cuda_large_fits_and_xl_trainable_on_12gb():
+    # Review #1: on CUDA, flash attention + bf16 means no fp32 T×T attention matrix.
+    large, xl = PRESETS["large"], PRESETS["xl"]
+    assert assess(large.model_config(8192), hw(12), large.batch_size).status == "fits"
+    assert assess(xl.model_config(8192), hw(12), xl.batch_size).status in ("fits", "tight")
+
+
+def test_cpu_estimate_is_larger_than_cuda_estimate():
+    cfg = PRESETS["large"].model_config(8192)
+    assert estimate_train_memory(cfg, 8, "cpu") > estimate_train_memory(cfg, 8, "cuda")

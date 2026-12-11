@@ -10,7 +10,7 @@ import torch
 
 from .model import GPT, ModelConfig
 from .sizing import count_params
-from .train import _is_oom
+from .train import _is_oom, amp_dtype
 
 
 def _sync(device: str) -> None:
@@ -27,10 +27,8 @@ def measure_step_time(cfg: ModelConfig, batch_size: int, device: str, steps: int
         model = GPT(cfg).to(device)
         opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
         x = torch.randint(0, cfg.vocab_size, (batch_size, cfg.block_size), device=device)
-        autocast = contextlib.nullcontext()
-        if device == "cuda":
-            dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-            autocast = torch.autocast(device_type="cuda", dtype=dtype)
+        dtype = amp_dtype(device)
+        autocast = contextlib.nullcontext() if dtype is None else torch.autocast(device_type="cuda", dtype=dtype)
 
         def one_step() -> None:
             with autocast:

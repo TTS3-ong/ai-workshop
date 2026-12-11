@@ -21,7 +21,13 @@ from .runs import Run
 from .tokenizers import Tokenizer
 
 OOM_SUGGESTION = "Try a smaller batch size or a smaller model size."
+DIVERGED_SUGGESTION = "Training became unstable (the loss is no longer a number). Try a lower learning rate."
 STEP_EVENT_EVERY = 10
+OOM_PATTERNS = ("out of memory", "can't allocate memory", "not enough memory", "defaultcpuallocator")
+
+
+class Diverged(Exception):
+    """The loss became NaN or infinite."""
 
 
 @dataclass
@@ -46,10 +52,23 @@ class TrainConfig:
 
 
 def _is_oom(exc: BaseException) -> bool:
-    if isinstance(exc, torch.OutOfMemoryError):
+    if isinstance(exc, (torch.OutOfMemoryError, MemoryError)):
         return True
-    # Apple (MPS) and some CPU allocators raise RuntimeError instead.
-    return isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower()
+    # Apple (MPS) and the CPU allocators raise RuntimeError with varying texts.
+    return isinstance(exc, RuntimeError) and any(p in str(exc).lower() for p in OOM_PATTERNS)
+
+
+def amp_dtype(device: str) -> torch.dtype | None:
+    """16-bit number format for NVIDIA GPUs, or None (full 32-bit) elsewhere.
+
+    bf16 only where the GPU supports it natively (RTX 30xx and newer); older
+    cards would only emulate it, so they use fp16 with loss scaling instead.
+    """
+    if device != "cuda":
+        return None
+    if torch.cuda.is_bf16_supported(including_emulation=False):
+        return torch.bfloat16
+    return torch.float16
 
 
 class Trainer:
@@ -78,9 +97,7 @@ class Trainer:
             self.model.parameters(), lr=train_cfg.learning_rate, betas=(0.9, 0.95), weight_decay=0.1
         )
         # Mixed precision on NVIDIA GPUs: faster and uses less memory.
-        self.amp_dtype: torch.dtype | None = None
-        if device == "cuda":
-            self.amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        self.amp_dtype = amp_dtype(device)
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp_dtype == torch.float16)
         self.step = 0
 
@@ -148,6 +165,8 @@ class Trainer:
             self.model.load_state_dict(ckpt["model"])
             self.optimizer.load_state_dict(ckpt["optimizer"])
             self.step = int(ckpt["step"])
+        # Anything logged after the checkpoint (e.g. before a crash) will be redone.
+        self.run.truncate_after(self.step if self.step > 0 else -1)
 
     # --- main loop ----------------------------------------------------------
     def run_loop(self, emit: Callable[[dict], None], should_stop: Callable[[], bool]) -> None:
@@ -176,6 +195,8 @@ class Trainer:
                 x, y = get_batch(self.train_ids, self.model_cfg.block_size, self.cfg.batch_size, self.device)
                 with self._autocast():
                     _, loss = self.model(x, y)
+                if not torch.isfinite(loss).item():
+                    raise Diverged()
                 self.optimizer.zero_grad(set_to_none=True)
                 self.scaler.scale(loss).backward()
                 self.scaler.unscale_(self.optimizer)
@@ -221,7 +242,14 @@ class Trainer:
         emit(rec)
 
     def _fail(self, exc: Exception, emit: Callable[[dict], None]) -> None:
-        if _is_oom(exc):
+        if isinstance(exc, Diverged):
+            event = {
+                "type": "error",
+                "kind": "diverged",
+                "message": "The training diverged at step %d." % self.step,
+                "suggestion": DIVERGED_SUGGESTION,
+            }
+        elif _is_oom(exc):
             event = {
                 "type": "error",
                 "kind": "oom",

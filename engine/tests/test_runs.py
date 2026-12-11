@@ -49,3 +49,34 @@ def test_status_roundtrip(tmp_path):
     r = RunStore(tmp_path).create("a", {})
     r.set_status("paused")
     assert RunStore(tmp_path).get(r.id).status == "paused"
+
+
+def test_checkpoint_replace_retries_on_windows_permission_error(tmp_path, monkeypatch):
+    # Review #7: on Windows os.replace fails while another handle has the file open.
+    import os
+
+    import aiw_engine.runs as runs
+
+    real_replace, calls = os.replace, []
+
+    def flaky(src, dst):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(5, "Access is denied")
+        real_replace(src, dst)
+
+    r = RunStore(tmp_path).create("a", {})
+    monkeypatch.setattr(runs.os, "replace", flaky)
+    monkeypatch.setattr(runs, "RETRY_DELAY", 0.001)
+    r.save_checkpoint({"step": 7})
+    assert r.load_checkpoint()["step"] == 7 and len(calls) == 3
+
+
+def test_truncate_after_drops_later_rows(tmp_path):
+    r = RunStore(tmp_path).create("a", {})
+    for s in (0, 10, 20, 30):
+        r.append_metric({"step": s})
+        r.append_sample({"step": s, "text": "x"})
+    r.truncate_after(20)
+    assert [m["step"] for m in r.metrics()] == [0, 10, 20]
+    assert [m["step"] for m in r.samples()] == [0, 10, 20]

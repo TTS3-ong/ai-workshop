@@ -49,13 +49,19 @@ def count_params(cfg: ModelConfig) -> int:
     return embeddings + cfg.n_layer * per_block + 2 * d  # + final LayerNorm
 
 
-def estimate_train_memory(cfg: ModelConfig, batch_size: int) -> int:
-    """Rough bytes needed to train in fp32 with AdamW, including a safety margin."""
-    params_bytes = count_params(cfg) * 16  # weights 4 + grads 4 + Adam state 8
-    act_bytes = (
-        batch_size * cfg.block_size * cfg.n_layer
-        * (16 * cfg.n_embd + 2 * cfg.n_head * cfg.block_size) * 4
-    )
+def estimate_train_memory(cfg: ModelConfig, batch_size: int, device: str = "cpu") -> int:
+    """Rough bytes needed to train with AdamW, including a safety margin.
+
+    On NVIDIA GPUs training runs in 16-bit (bf16/fp16) and attention uses flash
+    kernels that never store the full token-by-token attention table. On CPU and
+    Apple GPUs everything is 32-bit and that table is stored.
+    """
+    params_bytes = count_params(cfg) * 16  # fp32 weights 4 + grads 4 + Adam state 8
+    tokens = batch_size * cfg.block_size
+    if device == "cuda":
+        act_bytes = tokens * cfg.n_layer * 34 * cfg.n_embd  # ~34 bytes per value per layer in 16-bit
+    else:
+        act_bytes = tokens * cfg.n_layer * (16 * cfg.n_embd + 2 * cfg.n_head * cfg.block_size) * 4
     logits_bytes = batch_size * cfg.block_size * cfg.vocab_size * 4 * 2
     return int((params_bytes + act_bytes + logits_bytes) * 1.2) + 300 * MB
 
@@ -77,7 +83,7 @@ class Fit:
 
 
 def assess(cfg: ModelConfig, hw: HardwareInfo, batch_size: int) -> Fit:
-    needed = estimate_train_memory(cfg, batch_size)
+    needed = estimate_train_memory(cfg, batch_size, hw.device)
     available = available_memory(hw)
     if needed <= 0.8 * available:
         status = "fits"

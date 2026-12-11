@@ -2,15 +2,18 @@ import time
 from pathlib import Path
 
 import pytest
+import torch
 from fastapi.testclient import TestClient
 
 import aiw_engine.__main__ as main
 from aiw_engine.api import create_app
 
+BASE = "http://127.0.0.1"
+
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(tmp_path)) as c:
+    with TestClient(create_app(tmp_path), base_url=BASE) as c:
         yield c
 
 
@@ -63,7 +66,7 @@ def test_create_too_big_preset_is_400(client, monkeypatch):
 
     tiny_machine = HardwareInfo("cpu", None, None, 1024**3, 2, 1024**3)
     monkeypatch.setattr(api, "probe", lambda data_dir: tiny_machine)
-    with TestClient(create_app(Path(client.app.state.data_dir))) as c:
+    with TestClient(create_app(Path(client.app.state.data_dir)), base_url=BASE) as c:
         r = c.post("/runs", json=run_body(preset="xl"))
     assert r.status_code == 400 and "GB" in r.json()["error"]
 
@@ -87,7 +90,7 @@ def test_train_stream_and_generate(client):
             train={"max_steps": 40, "batch_size": 8, "eval_every": 20, "sample_every": 20, "checkpoint_every": 20},
         ),
     ).json()["id"]
-    with client.websocket_connect(f"/runs/{rid}/events") as ws:
+    with client.websocket_connect(f"ws://127.0.0.1/runs/{rid}/events") as ws:
         assert client.post(f"/runs/{rid}/start").status_code == 200
         types = []
         while "finished" not in types:
@@ -115,3 +118,175 @@ def test_second_concurrent_start_is_409(client):
 
 def test_server_binds_localhost_only():
     assert main.build_uvicorn_config(port=1, data_dir=Path(".")).host == "127.0.0.1"
+
+
+# ---- review fixes -------------------------------------------------------------
+TINY_MODEL = {"n_layer": 2, "n_head": 2, "n_embd": 32, "block_size": 32}
+
+
+def test_double_start_launches_only_one_thread(client, monkeypatch):
+    # Review #2: two concurrent "start" clicks must not start two trainers.
+    import threading
+
+    import aiw_engine.api as api
+
+    real_prepare = api.prepare
+
+    def slow_prepare(*a, **k):
+        time.sleep(0.3)
+        return real_prepare(*a, **k)
+
+    rid = client.post("/runs", json=run_body(train={"max_steps": 5000, "batch_size": 4})).json()["id"]
+    monkeypatch.setattr(api, "prepare", slow_prepare)
+    codes = []
+    threads = [threading.Thread(target=lambda: codes.append(client.post(f"/runs/{rid}/start").status_code)) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(codes) == [200, 409]
+    assert len([t for t in threading.enumerate() if t.name == f"train-{rid}"]) == 1
+    client.post(f"/runs/{rid}/stop")
+    wait_status(client, rid, "paused")
+
+
+def test_nan_metrics_do_not_break_run_detail(client):
+    # Review #3
+    import aiw_engine.api as api
+
+    rid = client.post("/runs", json=run_body()).json()["id"]
+    from aiw_engine.runs import RunStore
+
+    RunStore(Path(client.app.state.data_dir) / "runs").get(rid).append_metric({"step": 1, "val_loss": float("nan")})
+    r = client.get(f"/runs/{rid}")
+    assert r.status_code == 200 and r.json()["metrics"] == [{"step": 1, "val_loss": None}]
+    assert api.json_safe({"a": [float("inf"), 1.0]}) == {"a": [None, 1.0]}
+
+
+def test_oom_while_building_model_is_409(client, monkeypatch):
+    # Review #5
+    import aiw_engine.train as train
+
+    rid = client.post("/runs", json=run_body()).json()["id"]
+
+    def oom(*a, **k):
+        raise torch.OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr(train, "GPT", oom)
+    r = client.post(f"/runs/{rid}/start")
+    assert r.status_code == 409 and "smaller" in r.json()["error"]
+    assert client.get(f"/runs/{rid}").json()["status"] == "created"
+
+
+def trained_run(client, **train):
+    body = {"max_steps": 20, "batch_size": 4, "eval_every": 10, "sample_every": 10, "checkpoint_every": 10, **train}
+    rid = client.post("/runs", json=run_body(preset=None, model=TINY_MODEL, train=body)).json()["id"]
+    client.post(f"/runs/{rid}/start")
+    wait_status(client, rid, "finished")
+    return rid
+
+
+GEN = {"prompt": "A", "max_new_tokens": 5, "temperature": 1.0, "top_k": None}
+
+
+def test_generate_cache_holds_one_model_and_is_cleared_on_start(client):
+    # Review #6
+    a, b = trained_run(client), trained_run(client)
+    cache = client.app.state.model_cache
+    client.post(f"/runs/{a}/generate", json=GEN)
+    client.post(f"/runs/{b}/generate", json=GEN)
+    assert len(cache) == 1 and next(iter(cache)) == b
+    c = client.post("/runs", json=run_body(train={"max_steps": 5000, "batch_size": 4})).json()["id"]
+    client.post(f"/runs/{c}/start")
+    assert len(cache) == 0
+    client.post(f"/runs/{c}/stop")
+    wait_status(client, c, "paused")
+
+
+def test_generate_runtime_failure_is_409(client, monkeypatch):
+    # Review #3/#6: a broken (NaN) model or OOM while generating must not be a 500.
+    from aiw_engine.model import GPT
+
+    rid = trained_run(client)
+
+    def broken(*a, **k):
+        raise RuntimeError("probability tensor contains either `inf`, `nan` or element < 0")
+
+    monkeypatch.setattr(GPT, "generate", broken)
+    r = client.post(f"/runs/{rid}/generate", json=GEN)
+    assert r.status_code == 409 and "error" in r.json()
+
+
+@pytest.mark.parametrize(
+    "path_kind,body",
+    [
+        ("create", run_body(preset=None, model={**TINY_MODEL, "n_head": 0})),
+        ("create", run_body(preset=None, model={**TINY_MODEL, "n_embd": -32})),
+        ("create", run_body(train={"max_steps": 10, "batch_size": 0})),
+        ("create", run_body(train={"max_steps": 10, "batch_size": "lots"})),
+        ("create", run_body(train={"max_steps": 10, "batch_size": 4, "eval_every": 0})),
+        ("create", run_body(tokenizer={"kind": "bpe", "vocab_size": -5})),
+        ("create", run_body(tokenizer={"kind": "words"})),
+        ("generate", {"prompt": "a", "max_new_tokens": 5, "temperature": 1.0, "top_k": 0}),
+        ("generate", {"prompt": "a", "max_new_tokens": 100000, "temperature": 1.0, "top_k": None}),
+        ("generate", {"prompt": "a", "max_new_tokens": 5, "temperature": 0, "top_k": None}),
+    ],
+)
+def test_bad_inputs_are_4xx_not_500(client, path_kind, body):
+    # Review #8
+    if path_kind == "create":
+        r = client.post("/runs", json=body)
+    else:
+        r = client.post(f"/runs/{trained_run(client)}/generate", json=body)
+    assert 400 <= r.status_code < 500
+
+
+def test_benchmark_skips_sizes_that_do_not_fit(tmp_path, monkeypatch):
+    # Review #9: never run a real step for a size that would freeze the PC.
+    import aiw_engine.api as api
+    from aiw_engine.hardware import HardwareInfo
+
+    monkeypatch.setattr(api, "probe", lambda data_dir: HardwareInfo("cpu", None, None, 1024**3, 2, 1024**3))
+
+    def must_not_run(*a, **k):
+        raise AssertionError("benchmark ran on a too_big model")
+
+    monkeypatch.setattr(api, "estimate_duration", must_not_run)
+    with TestClient(create_app(tmp_path), base_url=BASE) as c:
+        r = c.post("/presets/xl/benchmark").json()
+    assert r["seconds_per_step"] is None and r["fit"]["status"] == "too_big"
+
+
+def test_stale_running_status_becomes_paused_on_restart(tmp_path):
+    # Review #10a: after a crash the run.json still says "running".
+    with TestClient(create_app(tmp_path), base_url=BASE) as c:
+        rid = c.post("/runs", json=run_body()).json()["id"]
+    from aiw_engine.runs import RunStore
+
+    RunStore(tmp_path / "runs").get(rid).set_status("running")
+    with TestClient(create_app(tmp_path), base_url=BASE) as c:
+        assert c.get(f"/runs/{rid}").json()["status"] == "paused"
+
+
+def test_closing_the_app_saves_progress(tmp_path):
+    # Review #10c: a normal shutdown stops training through the checkpointing stop path.
+    with TestClient(create_app(tmp_path), base_url=BASE) as c:
+        rid = c.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4})).json()["id"]
+        c.post(f"/runs/{rid}/start")
+        wait_status(c, rid, "running")
+        time.sleep(0.5)
+    from aiw_engine.runs import RunStore
+
+    run = RunStore(tmp_path / "runs").get(rid)
+    assert run.status == "paused" and run.load_checkpoint()["step"] > 0
+
+
+def test_foreign_host_is_rejected(client):
+    # Review #12: DNS rebinding.
+    assert client.get("/health", headers={"Host": "evil.example"}).status_code == 400
+
+
+def test_foreign_origin_is_rejected(client):
+    # Review #12: a web page in the user's browser must not drive the engine.
+    rid = client.post("/runs", json=run_body()).json()["id"]
+    r = client.post(f"/runs/{rid}/start", headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+    assert client.get(f"/runs/{rid}").json()["status"] == "created"

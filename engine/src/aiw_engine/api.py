@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import torch
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .benchmark import estimate_duration, suggested_steps
@@ -21,9 +24,11 @@ from .model import GPT, ModelConfig
 from .runs import Run, RunStore
 from .sizing import PRESETS, assess, count_params
 from .tokenizers import BPETokenizer, CharTokenizer, Tokenizer, load_tokenizer
-from .train import Trainer, TrainConfig
+from .train import OOM_SUGGESTION, Trainer, TrainConfig, _is_oom
 
 DEFAULT_BPE_VOCAB = 4096
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+SHUTDOWN_TIMEOUT = 60  # seconds to wait for a running job to checkpoint on close
 
 
 class ApiError(Exception):
@@ -32,60 +37,117 @@ class ApiError(Exception):
         self.message = message
 
 
+def json_safe(obj: Any) -> Any:
+    """Replace NaN/inf (not valid JSON) with None, recursively."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [json_safe(v) for v in obj]
+    return obj
+
+
 # --- request bodies -----------------------------------------------------------
+TokenizerKind = Literal["char", "bpe"]
+VocabSize = Field(default=None, ge=256, le=65536)
+
+
 class TokenizerSpec(BaseModel):
-    kind: str = "char"
-    vocab_size: int | None = None
+    kind: TokenizerKind = "char"
+    vocab_size: int | None = VocabSize
 
 
 class PreviewBody(BaseModel):
     source: str
-    kind: str = "char"
-    vocab_size: int | None = None
-    text: str
+    kind: TokenizerKind = "char"
+    vocab_size: int | None = VocabSize
+    text: str = Field(max_length=10_000)
 
 
 class ModelSpec(BaseModel):
-    n_layer: int
-    n_head: int
-    n_embd: int
-    block_size: int
+    n_layer: int = Field(ge=1, le=96)
+    n_head: int = Field(ge=1, le=128)
+    n_embd: int = Field(ge=8, le=8192)
+    block_size: int = Field(ge=8, le=8192)
+
+
+class TrainSpec(BaseModel):
+    max_steps: int | None = Field(default=None, ge=1, le=10_000_000)
+    batch_size: int | None = Field(default=None, ge=1, le=4096)
+    learning_rate: float | None = Field(default=None, gt=0, le=1)
+    eval_every: int | None = Field(default=None, ge=1)
+    eval_batches: int | None = Field(default=None, ge=1, le=1000)
+    sample_every: int | None = Field(default=None, ge=1)
+    sample_tokens: int | None = Field(default=None, ge=1, le=2000)
+    checkpoint_every: int | None = Field(default=None, ge=1)
+    warmup_steps: int | None = Field(default=None, ge=0)
+    seed: int | None = None
 
 
 class CreateRunBody(BaseModel):
-    name: str
-    source: str
+    name: str = Field(min_length=1, max_length=200)
+    source: str = Field(min_length=1)
     tokenizer: TokenizerSpec = TokenizerSpec()
     preset: str | None = None
     model: ModelSpec | None = None
-    train: dict[str, Any] = {}
+    train: TrainSpec = TrainSpec()
 
 
 class GenerateBody(BaseModel):
-    prompt: str = ""
-    max_new_tokens: int = 200
-    temperature: float = 1.0
-    top_k: int | None = None
+    prompt: str = Field(default="", max_length=10_000)
+    max_new_tokens: int = Field(default=200, ge=1, le=2000)
+    temperature: float = Field(default=1.0, gt=0, le=10)
+    top_k: int | None = Field(default=None, ge=1)
 
 
 # --- helpers ------------------------------------------------------------------
 def _train_tokenizer(text: str, kind: str, vocab_size: int | None) -> Tokenizer:
     if kind == "char":
         return CharTokenizer.train(text)
-    if kind == "bpe":
-        return BPETokenizer.train(text, vocab_size or DEFAULT_BPE_VOCAB)
-    raise ApiError(400, f"Unknown tokenizer kind '{kind}'. Use 'char' or 'bpe'.")
+    return BPETokenizer.train(text, vocab_size or DEFAULT_BPE_VOCAB)
 
 
-def _finite(x: float) -> float | None:
-    return x if math.isfinite(x) else None
+def _free_gpu_cache() -> None:
+    with contextlib.suppress(Exception):
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    with contextlib.suppress(Exception):
+        if torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+
+
+class OriginGuard:
+    """Reject requests sent by web pages (they carry an Origin header).
+
+    Binding to 127.0.0.1 keeps other computers out, but a web page open in the
+    user's own browser could still send requests to localhost. The desktop
+    app's own requests either carry no Origin or one listed in allowed_origins.
+    """
+
+    def __init__(self, app, allowed_origins: tuple[str, ...]):
+        self.app = app
+        self.allowed = set(allowed_origins)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            origin = dict(scope.get("headers") or []).get(b"origin")
+            if origin is not None and origin.decode("latin-1") not in self.allowed:
+                if scope["type"] == "http":
+                    response = JSONResponse({"error": "Requests from web pages are not allowed."}, status_code=403)
+                    await response(scope, receive, send)
+                else:
+                    await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
 
 
 class TrainingManager:
-    """Runs at most one training job at a time, in a background thread."""
+    """Runs at most one training job (or speed test) at a time."""
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()  # protects subscribers
+        self.device_lock = threading.Lock()  # held while starting training or benchmarking
         self.thread: threading.Thread | None = None
         self.run_id: str | None = None
         self.stop_event = threading.Event()
@@ -103,6 +165,7 @@ class TrainingManager:
             self.subscribers[run_id] = [s for s in self.subscribers.get(run_id, []) if s[1] is not q]
 
     def broadcast(self, run_id: str, event: dict) -> None:
+        event = json_safe(event)
         with self.lock:
             subs = list(self.subscribers.get(run_id, []))
         for loop, q in subs:
@@ -112,6 +175,7 @@ class TrainingManager:
                 pass
 
     def start(self, trainer: Trainer) -> None:
+        """Caller must hold device_lock and have checked busy()."""
         run_id = trainer.run.id
         self.stop_event = threading.Event()
         stop = self.stop_event
@@ -129,17 +193,38 @@ class TrainingManager:
             return True
         return False
 
+    def shutdown(self, timeout: float) -> None:
+        """Stop the running job through its normal (checkpointing) stop path."""
+        if self.busy():
+            self.stop_event.set()
+            self.thread.join(timeout)
+
 
 # --- app ------------------------------------------------------------------------
-def create_app(data_dir: Path) -> FastAPI:
+def create_app(data_dir: Path, allowed_origins: tuple[str, ...] = ()) -> FastAPI:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
-    app = FastAPI(title="AI Workshop Engine", version=__version__)
-    app.state.data_dir = str(data_dir)
     store = RunStore(data_dir / "runs")
     manager = TrainingManager()
+
+    # A run still marked "running" was interrupted (crash or forced close).
+    for run in store.list():
+        if run.status == "running":
+            run.set_status("paused")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        await asyncio.to_thread(manager.shutdown, SHUTDOWN_TIMEOUT)
+
+    app = FastAPI(title="AI Workshop Engine", version=__version__, lifespan=lifespan)
+    app.add_middleware(OriginGuard, allowed_origins=tuple(allowed_origins))
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+    app.state.data_dir = str(data_dir)
     hw_cache: dict[str, HardwareInfo] = {"hw": probe(data_dir)}
-    model_cache: dict[str, tuple[float, GPT]] = {}
+    # At most one model kept for text generation: run_id -> (checkpoint signature, device, model)
+    model_cache: dict[str, tuple[tuple[int, int], str, GPT]] = {}
+    app.state.model_cache = model_cache
 
     def hw() -> HardwareInfo:
         return hw_cache["hw"]
@@ -168,7 +253,7 @@ def create_app(data_dir: Path) -> FastAPI:
         return hw().to_dict()
 
     @app.get("/presets")
-    def presets(vocab_size: int = 8192):
+    def presets(vocab_size: int = Query(default=8192, ge=2, le=65536)):
         out = []
         for key, p in PRESETS.items():
             cfg = p.model_config(vocab_size)
@@ -186,14 +271,31 @@ def create_app(data_dir: Path) -> FastAPI:
         return out
 
     @app.post("/presets/{key}/benchmark")
-    def benchmark(key: str, vocab_size: int = 8192):
+    def benchmark(key: str, vocab_size: int = Query(default=8192, ge=2, le=65536)):
         if key not in PRESETS:
             raise ApiError(404, f"Unknown model size '{key}'.")
-        if manager.busy():
-            raise ApiError(409, "A training run is in progress. Stop it before measuring speed.")
         p = PRESETS[key]
-        d = estimate_duration(p.model_config(vocab_size), p.batch_size, hw().device)
-        return {k: _finite(v) if isinstance(v, float) else v for k, v in d.items()}
+        cfg = p.model_config(vocab_size)
+        fit = assess(cfg, hw(), p.batch_size)
+        if fit.status == "too_big":
+            # Never run real steps for a size that could freeze the computer.
+            return {
+                "seconds_per_step": None,
+                "steps": suggested_steps(cfg, p.batch_size),
+                "total_seconds": None,
+                "fit": fit.to_dict(),
+            }
+        if not manager.device_lock.acquire(blocking=False):
+            raise ApiError(409, "The GPU/CPU is busy. Try again in a moment.")
+        try:
+            if manager.busy():
+                raise ApiError(409, "A training run is in progress. Stop it before measuring speed.")
+            model_cache.clear()
+            d = estimate_duration(cfg, p.batch_size, hw().device)
+        finally:
+            manager.device_lock.release()
+            _free_gpu_cache()
+        return json_safe({**d, "fit": fit.to_dict()})
 
     @app.get("/datasets")
     def datasets():
@@ -216,19 +318,19 @@ def create_app(data_dir: Path) -> FastAPI:
             preset = PRESETS[body.preset]
         if preset is None and body.model is None:
             raise ApiError(400, "Choose a model size (preset) or give custom model settings.")
-        cfg = preset.model_config(tok.vocab_size) if preset else None
         if body.model is not None:
             cfg = ModelConfig(vocab_size=tok.vocab_size, **body.model.model_dump())
+        else:
+            cfg = preset.model_config(tok.vocab_size)
         if cfg.n_embd % cfg.n_head != 0:
             raise ApiError(400, "The embedding size must be divisible by the number of heads.")
 
-        train = dict(body.train)
-        train.setdefault("batch_size", preset.batch_size if preset else 16)
-        train.setdefault("max_steps", suggested_steps(cfg, train["batch_size"]))
-        try:
-            tc = TrainConfig.from_dict(train)
-        except TypeError as exc:
-            raise ApiError(400, f"Invalid training settings: {exc}") from None
+        train = body.train.model_dump(exclude_none=True)
+        if "batch_size" not in train:
+            train["batch_size"] = preset.batch_size if preset else 16
+        if "max_steps" not in train:
+            train["max_steps"] = suggested_steps(cfg, train["batch_size"])
+        tc = TrainConfig.from_dict(train)
 
         fit = assess(cfg, hw(), tc.batch_size)
         if fit.status == "too_big":
@@ -256,7 +358,7 @@ def create_app(data_dir: Path) -> FastAPI:
     @app.get("/runs/{run_id}")
     def run_detail(run_id: str):
         run = get_run(run_id)
-        return {**run.summary(), "metrics": run.metrics(), "samples": run.samples()}
+        return json_safe({**run.summary(), "metrics": run.metrics(), "samples": run.samples()})
 
     @app.post("/runs/{run_id}/start")
     def start_run(run_id: str):
@@ -269,8 +371,26 @@ def create_app(data_dir: Path) -> FastAPI:
         tok = load_tokenizer(run.dir / "tokenizer.json")
         cfg = ModelConfig.from_dict(s["model"])
         train_ids, val_ids = prepare(load_text(s["source"]), tok, cfg.block_size)
-        trainer = Trainer(run, cfg, TrainConfig.from_dict(s["train"]), tok, train_ids, val_ids, hw().device)
-        manager.start(trainer)
+
+        # Checking "busy" and starting must happen as one step, or two quick
+        # clicks could start two trainers.
+        if not manager.device_lock.acquire(blocking=False):
+            raise ApiError(409, "Another run is starting or the speed test is running.")
+        try:
+            if manager.busy():
+                raise ApiError(409, "Another run is already training. Stop it first.")
+            model_cache.clear()  # give the memory of the chat model back to training
+            _free_gpu_cache()
+            try:
+                trainer = Trainer(run, cfg, TrainConfig.from_dict(s["train"]), tok, train_ids, val_ids, hw().device)
+            except Exception as exc:
+                if _is_oom(exc):
+                    _free_gpu_cache()
+                    raise ApiError(409, f"Not enough memory to load this model. {OOM_SUGGESTION}") from None
+                raise
+            manager.start(trainer)
+        finally:
+            manager.device_lock.release()
         return {"status": "running"}
 
     @app.post("/runs/{run_id}/stop")
@@ -285,19 +405,35 @@ def create_app(data_dir: Path) -> FastAPI:
         run = get_run(run_id)
         if not run.checkpoint_path.exists():
             raise ApiError(400, "This run has no trained model yet. Train it first.")
-        mtime = run.checkpoint_path.stat().st_mtime
-        cached = model_cache.get(run_id)
-        if cached is None or cached[0] != mtime:
-            ckpt = run.load_checkpoint()
-            model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
-            model.load_state_dict(ckpt["model"])
-            model.to(hw().device).eval()
-            model_cache[run_id] = (mtime, model)
-        model = model_cache[run_id][1]
-        tok = load_tokenizer(run.dir / "tokenizer.json")
-        start = tok.encode(body.prompt) or tok.encode("\n")[:1] or [0]
-        idx = torch.tensor([start], dtype=torch.long, device=hw().device)
-        out = model.generate(idx, body.max_new_tokens, temperature=body.temperature, top_k=body.top_k)
+        # While training runs, generate on the CPU so we don't take the GPU's memory.
+        device = "cpu" if manager.busy() else hw().device
+        st = run.checkpoint_path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        try:
+            cached = model_cache.get(run_id)
+            if cached is None or cached[0] != sig or cached[1] != device:
+                model_cache.clear()
+                ckpt = run.load_checkpoint()
+                model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
+                model.load_state_dict(ckpt["model"])
+                del ckpt
+                model.to(device).eval()
+                model_cache[run_id] = (sig, device, model)
+            model = model_cache[run_id][2]
+            tok = load_tokenizer(run.dir / "tokenizer.json")
+            start = tok.encode(body.prompt) or tok.encode("\n")[:1] or [0]
+            idx = torch.tensor([start], dtype=torch.long, device=device)
+            out = model.generate(idx, body.max_new_tokens, temperature=body.temperature, top_k=body.top_k)
+        except Exception as exc:
+            model_cache.clear()
+            _free_gpu_cache()
+            if _is_oom(exc):
+                raise ApiError(409, f"Not enough memory to generate text. {OOM_SUGGESTION}") from None
+            if isinstance(exc, RuntimeError):
+                raise ApiError(
+                    409, "This model could not write text. If its training diverged, train it again with a lower learning rate."
+                ) from None
+            raise
         new_text = tok.decode(out[0, len(start) :].tolist())
         return {"text": body.prompt + new_text}
 

@@ -89,3 +89,70 @@ def test_other_errors_are_reported(setup, monkeypatch):
     events = []
     t.run_loop(events.append, lambda: False)
     assert events[-1]["kind"] == "other" and "something odd" in events[-1]["message"]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        torch.OutOfMemoryError("CUDA out of memory"),
+        RuntimeError("[enforce fail at alloc_cpu.cpp:127] DefaultCPUAllocator: can't allocate memory: you tried to allocate 4000 bytes."),
+        RuntimeError("DefaultCPUAllocator: not enough memory: you tried to allocate 4000 bytes."),
+        RuntimeError("MPS backend out of memory"),
+        MemoryError(),
+    ],
+)
+def test_is_oom_recognises_all_platforms(exc):
+    # Review #4
+    from aiw_engine.train import _is_oom
+
+    assert _is_oom(exc)
+
+
+def test_is_oom_rejects_other_errors():
+    from aiw_engine.train import _is_oom
+
+    assert not _is_oom(RuntimeError("shape mismatch"))
+
+
+def test_diverging_loss_is_reported(setup):
+    # Review #3: a far too high learning rate makes the loss NaN/inf.
+    events = []
+    t = make_trainer(setup, TrainConfig(max_steps=300, batch_size=8, learning_rate=1e6, warmup_steps=1,
+                                        eval_every=1000, sample_every=1000, checkpoint_every=1000))
+    t.run_loop(events.append, lambda: False)
+    err = events[-1]
+    assert err["type"] == "error" and err["kind"] == "diverged" and "lower learning rate" in err["suggestion"]
+    assert setup.run.status == "error"
+
+
+def test_amp_prefers_native_bf16_only(monkeypatch):
+    # Review #11: emulated bf16 on pre-Ampere GPUs must fall back to fp16 + GradScaler.
+    from aiw_engine.train import amp_dtype
+
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation=True: including_emulation)
+    assert amp_dtype("cuda") == torch.float16
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation=True: True)
+    assert amp_dtype("cuda") == torch.bfloat16
+    assert amp_dtype("cpu") is None
+
+
+class Crash(BaseException):
+    """Simulates the app being killed mid-run (not caught like a normal error)."""
+
+
+def test_crash_then_resume_has_no_duplicate_metrics(setup):
+    # Review #10b
+    cfg = TrainConfig(max_steps=40, batch_size=4, eval_every=10, eval_batches=1, sample_every=10, sample_tokens=5,
+                      checkpoint_every=20)
+    ev = []
+
+    def crash_after_step_30():
+        if any(e["type"] == "eval" and e["step"] == 30 for e in ev):
+            raise Crash()
+        return False
+
+    with pytest.raises(Crash):
+        make_trainer(setup, cfg).run_loop(ev.append, crash_after_step_30)
+    make_trainer(setup, cfg).run_loop(lambda e: None, lambda: False)
+    assert [m["step"] for m in setup.run.metrics()] == [0, 10, 20, 30, 40]
+    assert [s["step"] for s in setup.run.samples()] == [10, 20, 30, 40]

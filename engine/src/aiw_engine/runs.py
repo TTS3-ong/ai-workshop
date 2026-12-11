@@ -10,15 +10,32 @@ Layout on disk, one folder per run:
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import secrets
+import time
 from datetime import datetime
 from pathlib import Path
 
 import torch
 
 STATUSES = ("created", "running", "paused", "finished", "error")
+RETRY_DELAY = 0.1  # seconds; doubled on each retry
+RETRIES = 6
+
+
+def _replace(tmp: Path, path: Path) -> None:
+    """os.replace, retried: on Windows it fails while another program
+    (our own reader, an antivirus scanner) briefly has the file open."""
+    for attempt in range(RETRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(RETRY_DELAY * 2**attempt)
 
 
 def _write_atomic(path: Path, write) -> None:
@@ -26,7 +43,7 @@ def _write_atomic(path: Path, write) -> None:
     tmp = path.with_name(path.name + ".tmp")
     try:
         write(tmp)
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -95,6 +112,17 @@ class Run:
     def samples(self) -> list[dict]:
         return self._read("samples.jsonl")
 
+    def truncate_after(self, step: int) -> None:
+        """Forget curve points and samples recorded after `step`.
+
+        Used when resuming from a checkpoint: anything logged after that
+        checkpoint is about to be trained (and logged) again.
+        """
+        for file in ("metrics.jsonl", "samples.jsonl"):
+            kept = [r for r in self._read(file) if r.get("step", 0) <= step]
+            text = "".join(json.dumps(r) + "\n" for r in kept)
+            _write_atomic(self.dir / file, lambda p, text=text: p.write_text(text, encoding="utf-8"))
+
     # --- checkpoints ------------------------------------------------------
     @property
     def checkpoint_path(self) -> Path:
@@ -106,8 +134,11 @@ class Run:
     def load_checkpoint(self) -> dict | None:
         if not self.checkpoint_path.exists():
             return None
+        # Read the bytes in one go, so the file is open only briefly (on Windows an
+        # open file blocks the trainer from replacing it).
+        data = self.checkpoint_path.read_bytes()
         # weights_only=False: these files are written by this app only.
-        return torch.load(self.checkpoint_path, map_location="cpu", weights_only=False)
+        return torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
 
 
 class RunStore:
@@ -127,7 +158,7 @@ class RunStore:
             "created_at": now.isoformat(timespec="microseconds"),
             "status": "created",
         }
-        (d / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        _write_atomic(d / "run.json", lambda p: p.write_text(json.dumps(meta, indent=2), encoding="utf-8"))
         return Run(d)
 
     def get(self, run_id: str) -> Run:
