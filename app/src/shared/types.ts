@@ -32,3 +32,22 @@ export interface TorchChoice {
   /** Explanation shown to the user, or null. */
   note: string | null;
 }
+
+/** The five first-run setup steps, in order. */
+export type InstallStep = 'python' | 'venv' | 'torch' | 'engine' | 'verify';
+
+/** Written to <dataDir>/engine/engine.json only after a successful setup. */
+export interface EngineMarker {
+  variant: string;
+  torchVersion: string;
+  engineVersion: string;
+  cuda: boolean;
+  mps: boolean;
+  installedAt: string;
+}
+
+export type InstallEvent =
+  | { type: 'step'; step: InstallStep; index: number; total: 5; label: string }
+  | { type: 'log'; line: string }
+  | { type: 'done'; marker: EngineMarker }
+  | { type: 'error'; step: InstallStep; message: string; logTail: string[] };

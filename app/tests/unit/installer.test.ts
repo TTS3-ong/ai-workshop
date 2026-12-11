@@ -1,0 +1,135 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { Installer, needsInstall, readMarker, type InstallEvent } from '../../src/main/installer';
+import { appPaths } from '../../src/main/paths';
+import type { RunOptions } from '../../src/main/runner';
+import type { TorchChoice } from '../../src/shared/types';
+
+const CPU: TorchChoice = { variant: 'cpu', indexUrl: 'https://download.pytorch.org/whl/cpu', supported: true, note: null };
+const VERIFY_OK = '{"torch": "2.9.0", "engine": "0.1.0", "cuda": false, "mps": false}';
+
+type Call = { cmd: string; args: string[]; opts: RunOptions };
+
+function setup(choice: TorchChoice = CPU, outcomes: Partial<Record<string, { code: number; output: string }>> = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'aiw-inst-'));
+  const paths = appPaths({ dataDir, gpuMemoryPercent: 90, cpuThreads: null }, { resourcesPath: '/res', isPackaged: false, repoRoot: '/repo', platform: 'linux' });
+  const calls: Call[] = [];
+  const stepOf = (cmd: string, args: string[]) =>
+    cmd === paths.venvPython ? 'verify'
+      : args[0] === 'python' ? 'python'
+      : args[0] === 'venv' ? 'venv'
+      : args.includes('torch') ? 'torch'
+      : 'engine';
+  const run = async (cmd: string, args: string[], opts: RunOptions) => {
+    calls.push({ cmd, args, opts });
+    const step = stepOf(cmd, args);
+    const o = outcomes[step] ?? { code: 0, output: step === 'verify' ? `some warning\n${VERIFY_OK}` : `${step} ok` };
+    o.output.split('\n').forEach((l) => opts.onLine?.(l));
+    return o;
+  };
+  const installer = new Installer({ run, uv: '/bin/uv', paths, choice });
+  const events: InstallEvent[] = [];
+  return { paths, calls, installer, events, onEvent: (e: InstallEvent) => events.push(e) };
+}
+
+describe('Installer', () => {
+  test('happy path runs the five commands in order and writes the marker', async () => {
+    const s = setup();
+    expect(await s.installer.install(s.onEvent)).toBe(true);
+    const env = { UV_PYTHON_INSTALL_DIR: s.paths.pythonDir, UV_NO_PROGRESS: '1' };
+    expect(s.calls.map((c) => [c.cmd, ...c.args])).toEqual([
+      ['/bin/uv', 'python', 'install', '3.12'],
+      ['/bin/uv', 'venv', s.paths.venvDir, '--python', '3.12', '--python-preference', 'only-managed', '--clear'],
+      ['/bin/uv', 'pip', 'install', '--python', s.paths.venvPython, 'torch', '--index-url', CPU.indexUrl],
+      ['/bin/uv', 'pip', 'install', '--python', s.paths.venvPython, s.paths.engineSource],
+      [s.paths.venvPython, '-c', expect.stringContaining('aiw_engine')],
+    ]);
+    for (const c of s.calls) expect(c.opts.env).toMatchObject(env);
+    const steps = s.events.filter((e) => e.type === 'step');
+    expect(steps.map((e) => e.type === 'step' && [e.step, e.index, e.total])).toEqual([
+      ['python', 1, 5], ['venv', 2, 5], ['torch', 3, 5], ['engine', 4, 5], ['verify', 5, 5],
+    ]);
+    expect(s.events.at(-1)).toMatchObject({ type: 'done', marker: { variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false } });
+    expect(readMarker(s.paths.markerFile)).toMatchObject({ variant: 'cpu', torchVersion: '2.9.0' });
+    expect(s.events.some((e) => e.type === 'log' && e.line === 'torch ok')).toBe(true);
+  });
+
+  test('a failing step reports itself with at most 40 log lines and writes no marker', async () => {
+    const log = Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n');
+    const s = setup(CPU, { torch: { code: 1, output: log } });
+    expect(await s.installer.install(s.onEvent)).toBe(false);
+    const err = s.events.at(-1)!;
+    expect(err).toMatchObject({ type: 'error', step: 'torch' });
+    expect(err.type === 'error' && err.logTail.length).toBe(40);
+    expect(err.type === 'error' && err.logTail.at(-1)).toBe('line 59');
+    expect(existsSync(s.paths.markerFile)).toBe(false);
+    expect(s.calls.length).toBe(3);
+  });
+
+  test('retry from a step skips the earlier steps', async () => {
+    const s = setup();
+    expect(await s.installer.install(s.onEvent, 'torch')).toBe(true);
+    expect(s.calls[0].args).toContain('torch');
+    expect(s.calls.length).toBe(3);
+  });
+
+  test('CUDA build that cannot see the GPU fails verify with driver advice', async () => {
+    const cu: TorchChoice = { variant: 'cu128', indexUrl: 'https://download.pytorch.org/whl/cu128', supported: true, note: null };
+    const s = setup(cu);
+    expect(await s.installer.install(s.onEvent)).toBe(false);
+    const err = s.events.at(-1)!;
+    expect(err).toMatchObject({ type: 'error', step: 'verify' });
+    expect(err.type === 'error' && err.message).toContain('NVIDIA driver');
+  });
+
+  test('Apple build that cannot use the GPU fails verify', async () => {
+    const s = setup({ variant: 'mps', indexUrl: null, supported: true, note: null });
+    expect(await s.installer.install(s.onEvent)).toBe(false);
+    expect(s.events.at(-1)).toMatchObject({ type: 'error', step: 'verify' });
+  });
+
+  test('verify output without JSON is an error, not a crash', async () => {
+    const s = setup(CPU, { verify: { code: 0, output: 'nothing useful' } });
+    expect(await s.installer.install(s.onEvent)).toBe(false);
+    expect(s.events.at(-1)).toMatchObject({ type: 'error', step: 'verify' });
+  });
+
+  test('reinstall deletes the old marker before rebuilding the venv', async () => {
+    const s = setup(CPU, { venv: { code: 1, output: 'boom' } });
+    mkdirSync(dirname(s.paths.markerFile), { recursive: true });
+    writeFileSync(s.paths.markerFile, JSON.stringify({ variant: 'cu128', torchVersion: '1', engineVersion: '1', cuda: true, mps: false, installedAt: 'x' }));
+    expect(await s.installer.install(s.onEvent)).toBe(false);
+    expect(existsSync(s.paths.markerFile)).toBe(false);
+  });
+
+  test('no --index-url when the default index is used', async () => {
+    const s = setup({ variant: 'mps', indexUrl: null, supported: true, note: null }, { verify: { code: 0, output: '{"torch": "2", "engine": "0.1.0", "cuda": false, "mps": true}' } });
+    expect(await s.installer.install(s.onEvent)).toBe(true);
+    expect(s.calls[2].args).not.toContain('--index-url');
+  });
+
+  test('marker JSON is written atomically and is valid', async () => {
+    const s = setup();
+    await s.installer.install(s.onEvent);
+    expect(() => JSON.parse(readFileSync(s.paths.markerFile, 'utf8'))).not.toThrow();
+    expect(existsSync(`${s.paths.markerFile}.tmp`)).toBe(false);
+  });
+});
+
+describe('marker helpers', () => {
+  test('readMarker: missing or invalid gives null', () => {
+    const d = mkdtempSync(join(tmpdir(), 'aiw-m-'));
+    expect(readMarker(join(d, 'none.json'))).toBeNull();
+    writeFileSync(join(d, 'bad.json'), '{"variant": 3}');
+    expect(readMarker(join(d, 'bad.json'))).toBeNull();
+  });
+
+  test('needsInstall', () => {
+    const m = { variant: 'cpu', torchVersion: '2', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' };
+    expect(needsInstall(null, CPU)).toBe(true);
+    expect(needsInstall(m, CPU)).toBe(false);
+    expect(needsInstall(m, { ...CPU, variant: 'cu128' })).toBe(true);
+  });
+});
