@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { DraftContext, NavContext } from './context';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { DraftContext, NavContext, RunsChangedContext } from './context';
 import { DataStep } from './DataStep';
 import { EngineBanner } from './EngineBanner';
+import { GenerateStep } from './GenerateStep';
 import { ModelStep } from './ModelStep';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
 import { StepFrame } from './StepFrame';
@@ -37,6 +38,7 @@ function stepView(key: StepKey): ReactNode {
   if (key === 'tokenizer') return <TokenizerStep />;
   if (key === 'model') return <ModelStep />;
   if (key === 'training') return <TrainingStep />;
+  if (key === 'generate') return <GenerateStep />;
   const title = key === 'runs' ? 'Runs' : PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }
@@ -46,6 +48,7 @@ export function Workshop() {
   const [current, setCurrent] = useState<StepKey>('data');
   const [device, setDevice] = useState<string | null>(null);
   const [hasTrainedRun, setHasTrainedRun] = useState(false);
+  const [runsVersion, setRunsVersion] = useState(0);
 
   useEffect(() => {
     void window.aiw.engineRequest<{ device: string }>('GET', '/hardware').then((r) => {
@@ -56,7 +59,7 @@ export function Workshop() {
     void window.aiw.engineRequest<{ has_checkpoint: boolean }[]>('GET', '/runs').then((r) => {
       if (r.status === 200 && Array.isArray(r.data)) setHasTrainedRun(r.data.some((x) => x.has_checkpoint));
     });
-  }, [current]);
+  }, [current, runsVersion]);
   // A run that is training when the Workshop opens (e.g. after its window was closed) is shown in Training.
   useEffect(() => {
     void window.aiw.engineRequest<{ id: string; status: string }[]>('GET', '/runs').then((r) => {
@@ -67,10 +70,12 @@ export function Workshop() {
 
   const status = stepStatus(draft, hasTrainedRun);
   const goTo = (step: StepKey) => setCurrent(step);
+  const runsChanged = useCallback(() => setRunsVersion((v) => v + 1), []);
 
   return (
     <DraftContext.Provider value={[draft, setDraft]}>
       <NavContext.Provider value={goTo}>
+        <RunsChangedContext.Provider value={runsChanged}>
         <div className="workshop">
           <nav className="path" aria-label="Steps">
             <header>
@@ -102,6 +107,7 @@ export function Workshop() {
             {stepView(current)}
           </main>
         </div>
+        </RunsChangedContext.Provider>
       </NavContext.Provider>
     </DraftContext.Provider>
   );

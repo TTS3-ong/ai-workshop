@@ -294,3 +294,14 @@ details > summary { cursor: pointer; font-weight: 500; }
 .samples { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; max-height: 420px; overflow: auto; }
 .samples li { border-left: 2px solid var(--line); padding-left: 10px; }
 .samples pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; color: var(--text); }
+
+/* Generate step */
+.field textarea { font: inherit; background: var(--ink); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; resize: vertical; }
+.field input[type='range'] { accent-color: var(--amber); width: 200px; }
+.tabular { font-variant-numeric: tabular-nums; }
+.written { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.55; color: var(--text); }
+.written .prompt-part { color: var(--muted); }
+.do .field { flex-direction: row; }
+.do .field.stacked { flex-direction: column; margin-top: 12px; }
+.do .field > span:first-child { min-width: 110px; }
+.do .field .wide { width: 340px; max-width: 100%; }

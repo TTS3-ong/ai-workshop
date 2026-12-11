@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatGB } from '../format';
-import { useDraft } from './context';
+import { useDraft, useRunsChanged } from './context';
 import type { Draft } from './draft';
 import { LossChart, SERIES_COLORS } from './LossChart';
 import { StepFrame } from './StepFrame';
@@ -118,7 +118,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
       <h3>Train {modelName}</h3>
       <label className="field">
         <span>Name</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+        <input type="text" className="wide" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
       </label>
       <label className="field">
         <span>Training steps</span>
@@ -134,7 +134,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
         {!batchOk && <p className="error-text small">Batch size must be a whole number from 1 to 4096.</p>}
         <label className="field">
           <span>Learning rate</span>
-          <input value={lr} onChange={(e) => setLr(e.target.value)} />
+          <input type="text" value={lr} onChange={(e) => setLr(e.target.value)} />
         </label>
         {!lrOk && <p className="error-text small">The learning rate must be a number above 0 and at most 1.</p>}
       </details>
@@ -159,6 +159,7 @@ function LiveRun({ runId }: { runId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [pending, setPending] = useState<'pause' | 'resume' | 'end' | null>(null);
   const endAfterStop = useRef(false);
+  const runsChanged = useRunsChanged();
 
   // Subscribe first, then load what is saved, so no event falls between the two.
   useEffect(() => {
@@ -166,6 +167,7 @@ function LiveRun({ runId }: { runId: string }) {
     const buffer: { type: string; [k: string]: unknown }[] = [];
     const off = window.aiw.subscribeRun(runId, (raw) => {
       const e = raw as { type: string; [k: string]: unknown };
+      if (e.type === 'checkpoint' || e.type === 'stopped' || e.type === 'finished') runsChanged();
       if (loaded) setLive((s) => (s ? reduceLive(s, e) : s));
       else buffer.push(e);
     });
@@ -187,7 +189,7 @@ function LiveRun({ runId }: { runId: string }) {
       setLive(s);
     });
     return off;
-  }, [runId]);
+  }, [runId, runsChanged]);
 
   // "End training" on a running run: pause first, then finish once it has stopped.
   useEffect(() => {
@@ -203,7 +205,10 @@ function LiveRun({ runId }: { runId: string }) {
   async function finish() {
     const r = await window.aiw.engineRequest('POST', `/runs/${runId}/finish`);
     setPending(null);
-    if (r.status === 200) setLive((s) => (s ? { ...s, status: 'finished' } : s));
+    if (r.status === 200) {
+      setLive((s) => (s ? { ...s, status: 'finished' } : s));
+      runsChanged();
+    }
     else setActionError(errorOf(r, 'The run could not be ended.'));
   }
 

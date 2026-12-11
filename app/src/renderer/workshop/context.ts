@@ -8,3 +8,7 @@ export const useDraft = () => useContext(DraftContext);
 export const NavContext = createContext<(step: StepKey) => void>(() => {});
 /** Move to another step (e.g. a "Next" button). */
 export const useGoTo = () => useContext(NavContext);
+
+export const RunsChangedContext = createContext<() => void>(() => {});
+/** Tell the Workshop that a run changed (e.g. saved a checkpoint), so steps that need a trained model open. */
+export const useRunsChanged = () => useContext(RunsChangedContext);
