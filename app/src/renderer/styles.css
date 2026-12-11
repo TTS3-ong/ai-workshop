@@ -273,3 +273,24 @@ details > summary { cursor: pointer; font-weight: 500; }
 .chart-tip .tip-step { color: var(--muted); margin-bottom: 2px; }
 .chart-tip .tip-row { display: flex; align-items: center; gap: 6px; }
 .chart-tip .tip-value { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
+
+/* Training step */
+.train-loop { list-style: none; margin: 6px 0 12px; padding: 10px 12px; border: 1px dashed var(--amber-dim); border-radius: 10px; display: grid; gap: 6px; position: relative; }
+.train-loop li { display: flex; gap: 8px; align-items: center; color: var(--text); }
+.train-loop .num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--amber-dim); color: var(--amber); font-size: 11px; font-weight: 600; }
+.train-loop li:last-child { color: var(--amber); }
+.train-loop li:last-child::after { content: '↺ back to 1'; margin-left: auto; color: var(--muted); font-size: 12px; }
+.run-status { margin: 0 0 10px; font-weight: 600; }
+.run-status.running { color: var(--amber); }
+.run-status.finished { color: #0aac23; }
+.run-status.error { color: var(--error); }
+.train-progress progress { width: 100%; height: 8px; accent-color: var(--amber); }
+.train-progress p { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.train-stats { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; padding: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.run-error { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--error); border-radius: 8px; }
+.run-error p { margin: 0 0 4px; }
+.run-error p:first-child { color: var(--error); }
+.do .card .actions { margin-top: 14px; justify-content: flex-start; }
+.samples { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; max-height: 420px; overflow: auto; }
+.samples li { border-left: 2px solid var(--line); padding-left: 10px; }
+.samples pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; color: var(--text); }

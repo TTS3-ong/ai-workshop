@@ -57,9 +57,9 @@ export function reduceLive(s: Live, e: { type: string; [k: string]: unknown }): 
     case 'sample':
       return { ...s, samples: [...s.samples, { step: Number(e.step), text: String(e.text) }] };
     case 'stopped':
-      return { ...s, status: 'paused' };
+      return { ...s, status: 'paused', step: typeof e.step === 'number' ? e.step : s.step };
     case 'finished':
-      return { ...s, status: 'finished' };
+      return { ...s, status: 'finished', step: typeof e.step === 'number' ? e.step : s.step };
     case 'error':
       return {
         ...s,

@@ -65,3 +65,8 @@ export function withTokenizer(d: Draft, t: NonNullable<Draft['tokenizer']>): Dra
   const same = d.tokenizer?.kind === t.kind && d.tokenizer.actualVocab === t.actualVocab;
   return same ? { ...d, tokenizer: t } : { ...d, tokenizer: t, model: null };
 }
+
+/** A model size chosen on the Model step means a new run: Training shows its start form. */
+export function withModel(d: Draft, model: ModelChoice): Draft {
+  return { ...d, model, activeRunId: null };
+}

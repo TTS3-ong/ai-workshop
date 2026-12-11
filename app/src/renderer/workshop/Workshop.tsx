@@ -6,6 +6,7 @@ import { ModelStep } from './ModelStep';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
 import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
+import { TrainingStep } from './TrainingStep';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -35,6 +36,7 @@ function stepView(key: StepKey): ReactNode {
   if (key === 'data') return <DataStep />;
   if (key === 'tokenizer') return <TokenizerStep />;
   if (key === 'model') return <ModelStep />;
+  if (key === 'training') return <TrainingStep />;
   const title = key === 'runs' ? 'Runs' : PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }
@@ -55,6 +57,13 @@ export function Workshop() {
       if (r.status === 200 && Array.isArray(r.data)) setHasTrainedRun(r.data.some((x) => x.has_checkpoint));
     });
   }, [current]);
+  // A run that is training when the Workshop opens (e.g. after its window was closed) is shown in Training.
+  useEffect(() => {
+    void window.aiw.engineRequest<{ id: string; status: string }[]>('GET', '/runs').then((r) => {
+      const running = r.status === 200 && Array.isArray(r.data) ? r.data.find((x) => x.status === 'running') : undefined;
+      if (running) setDraft((d) => (d.activeRunId ? d : { ...d, activeRunId: running.id }));
+    });
+  }, []);
 
   const status = stepStatus(draft, hasTrainedRun);
   const goTo = (step: StepKey) => setCurrent(step);

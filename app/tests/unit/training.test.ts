@@ -64,6 +64,12 @@ describe('reduceLive', () => {
     expect(reduceLive(base, { type: 'finished' }).status).toBe('finished');
   });
 
+  test('stopped and finished carry the step they ended on', () => {
+    expect(reduceLive(base, { type: 'stopped', step: 1234 }).step).toBe(1234);
+    expect(reduceLive(base, { type: 'finished', step: 60 }).step).toBe(60);
+    expect(reduceLive({ ...base, step: 7 }, { type: 'finished' }).step).toBe(7);
+  });
+
   test('error carries message and suggestion', () => {
     const s = reduceLive(base, { type: 'error', message: 'Out of memory.', suggestion: 'Use a smaller model.' });
     expect(s.status).toBe('error');

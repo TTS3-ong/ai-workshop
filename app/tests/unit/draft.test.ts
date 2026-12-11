@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { initialDraft, stepStatus, withData, withTokenizer, type Draft } from '../../src/renderer/workshop/draft';
+import { initialDraft, stepStatus, withData, withModel, withTokenizer, type Draft } from '../../src/renderer/workshop/draft';
 
 const data = { name: 'Tiny Shakespeare', source: 'shakespeare' };
 const noClean = { lowercase: false, collapse_whitespace: false, ascii_only: false };
@@ -44,5 +44,11 @@ describe('draft updates', () => {
     expect(withTokenizer(full, { ...tok, actualVocab: 512 }).model).toBeNull();
     expect(withTokenizer(full, { kind: 'bpe', vocabSize: 65, actualVocab: 65 }).model).toBeNull();
     expect(withTokenizer(full, tok).model).toEqual(model);
+  });
+
+  test('choosing a model size opens a new run in Training', () => {
+    const d = withModel({ ...full, activeRunId: 'r1' }, model);
+    expect(d.model).toEqual(model);
+    expect(d.activeRunId).toBeNull();
   });
 });

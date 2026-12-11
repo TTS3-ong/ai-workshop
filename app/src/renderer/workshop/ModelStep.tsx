@@ -4,7 +4,7 @@ import type { PresetSummary } from '../../shared/types';
 import { formatParams } from '../format';
 import { extractPythonClass } from './code';
 import { useDraft, useGoTo } from './context';
-import type { ModelChoice } from './draft';
+import { withModel, type ModelChoice } from './draft';
 import { StepFrame } from './StepFrame';
 import { TransformerDiagram } from './TransformerDiagram';
 import { formatDuration } from './training';
@@ -128,7 +128,7 @@ export function ModelStep() {
           const p = presets?.find((x) => x.key === (chosen?.kind === 'preset' ? chosen.key : 'tiny'));
           return p ? { n_layer: p.n_layer, n_head: p.n_head, n_embd: p.n_embd, block_size: p.block_size } : { n_layer: 4, n_head: 4, n_embd: 128, block_size: 128 };
         })();
-  const use = (m: ModelChoice) => setDraft({ ...draft, model: m });
+  const use = (m: ModelChoice) => setDraft(withModel(draft, m));
 
   const learn = (
     <>
