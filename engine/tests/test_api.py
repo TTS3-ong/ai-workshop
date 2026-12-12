@@ -420,3 +420,117 @@ def test_runs_list_their_size_and_parameters(client):
     assert by_id[tiny]["params"] > by_id[custom]["params"] > 0
     detail = client.get(f"/runs/{custom}").json()
     assert detail["params"] == by_id[custom]["params"] and detail["size_name"] is None
+
+
+# --- chat fine-tuning (plan 4) --------------------------------------------------
+FAST = {"eval_every": 5, "eval_batches": 2, "sample_every": 5, "sample_tokens": 20, "checkpoint_every": 5}
+
+
+def tiny_parent(client, steps=10):
+    rid = client.post("/runs", json=run_body(train={"max_steps": steps, "batch_size": 4, **FAST})).json()["id"]
+    assert client.post(f"/runs/{rid}/start").status_code == 200
+    wait_status(client, rid, "finished", timeout=60)
+    return rid
+
+
+def finetune_body(**overrides):
+    body = {"name": "chat", "dataset": "chat-basics", "train": {"max_steps": 10, "batch_size": 4, **FAST}}
+    body.update(overrides)
+    return body
+
+
+def test_finetune_needs_a_trained_parent(client):
+    rid = client.post("/runs", json=run_body()).json()["id"]
+    r = client.post(f"/runs/{rid}/finetune", json=finetune_body())
+    assert r.status_code == 400 and r.json()["error"] == "This run has no trained model yet. Train it first."
+
+
+def test_finetune_defaults_follow_the_plan(client):
+    parent = tiny_parent(client)
+    child = client.post(f"/runs/{parent}/finetune", json={"name": "c", "dataset": "chat-basics"}).json()
+    t = child["settings"]["train"]
+    # parent batch 4 (capped at 16); 150 conversations -> round(3 * 150 / 4) = 112
+    assert t["learning_rate"] == 1e-4 and t["batch_size"] == 4 and t["max_steps"] == 112 and t["warmup_steps"] == 11
+
+
+def test_finetune_trains_and_chats(client):
+    parent = tiny_parent(client)
+    child = client.post(f"/runs/{parent}/finetune", json=finetune_body()).json()
+    assert child["settings"]["kind"] == "chat" and child["settings"]["parent"] == parent
+    cid = child["id"]
+    assert client.post(f"/runs/{cid}/start").status_code == 200
+    wait_status(client, cid, "finished", timeout=60)
+    d = client.get(f"/runs/{cid}").json()
+    assert d["kind"] == "chat" and d["parent_name"] == "t" and d["metrics"] and d["samples"]
+    assert d["samples"][0]["text"].startswith("User: Hello! Who are you?\nAssistant: ")
+    r = client.post(f"/runs/{cid}/chat", json={"messages": [{"role": "user", "content": "Hello!"}], "max_new_tokens": 30})
+    assert r.status_code == 200 and isinstance(r.json()["reply"], str) and "\n\n" not in r.json()["reply"]
+
+
+def test_chat_with_a_pretrained_run_and_long_history(client):
+    parent = tiny_parent(client)
+    history = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"message number {i}"} for i in range(301)]
+    r = client.post(f"/runs/{parent}/chat", json={"messages": history, "max_new_tokens": 20})
+    assert r.status_code == 200 and isinstance(r.json()["reply"], str)
+
+
+def test_chat_last_message_must_be_user(client):
+    parent = tiny_parent(client)
+    msgs = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]
+    r = client.post(f"/runs/{parent}/chat", json={"messages": msgs})
+    assert r.status_code == 400 and r.json()["error"] == "The last message must be from the user."
+
+
+def test_chat_preview_counts_dropped_characters(client):
+    import json
+
+    parent = tiny_parent(client)
+    folder = Path(client.app.state.data_dir) / "chat"
+    folder.mkdir()
+    line = {"messages": [{"role": "user", "content": "Café?"}, {"role": "assistant", "content": "Yes."}]}
+    (folder / "x.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    r = client.post("/chat-datasets/preview", json={"source": "x.jsonl", "run_id": parent}).json()
+    assert r["conversations"] == 1 and r["dropped_chars"] >= 1 and r["tokens"] > 0
+    segments = r["examples"][0]
+    assert {"text": "Yes.\n\n", "trained": True} in segments
+    assert all(not s["trained"] for s in segments if s["text"].startswith("User: "))
+    listed = client.get("/chat-datasets").json()
+    assert [d["key"] for d in listed] == ["chat-basics", "x"] and listed[0]["conversations"] == 150
+
+
+def test_old_runs_count_as_pretraining(client):
+    import json
+
+    parent = tiny_parent(client)
+    meta_path = Path(client.app.state.data_dir) / "runs" / parent / "run.json"
+    meta = json.loads(meta_path.read_text())
+    assert meta["settings"]["kind"] == "pretrain"
+    del meta["settings"]["kind"]
+    meta_path.write_text(json.dumps(meta))
+    assert next(r for r in client.get("/runs").json() if r["id"] == parent)["kind"] == "pretrain"
+    assert client.post(f"/runs/{parent}/finetune", json=finetune_body()).status_code == 200
+
+
+def test_second_finetune_start_is_409(client):
+    parent = tiny_parent(client)
+    cid = client.post(f"/runs/{parent}/finetune", json=finetune_body()).json()["id"]
+    busy = client.post("/runs", json=run_body(train={"max_steps": 5000, "batch_size": 4})).json()["id"]
+    assert client.post(f"/runs/{busy}/start").status_code == 200
+    r = client.post(f"/runs/{cid}/start")
+    assert r.status_code == 409 and r.json()["error"] == "Another run is already training. Stop it first."
+    client.post(f"/runs/{busy}/stop")
+    wait_status(client, busy, "paused")
+
+
+def test_finish_right_after_pause_waits_for_the_trainer_to_exit(client):
+    # The status becomes "paused" a moment before the training thread ends.
+    import threading
+
+    parent = tiny_parent(client)
+    manager = client.app.state.manager
+    manager.run_id = parent
+    manager.stop_event.set()
+    manager.thread = threading.Thread(target=time.sleep, args=(0.3,))
+    manager.thread.start()
+    r = client.post(f"/runs/{parent}/finish")
+    assert r.status_code == 200

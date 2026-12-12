@@ -197,3 +197,20 @@ def cut_reply(text: str) -> str:
 def fit_prompt(ids: list[int], room: int) -> list[int]:
     """Keep the newest `room` tokens (at least 1), dropping the oldest."""
     return ids[-max(1, room):]
+
+
+@torch.no_grad()
+def write_reply(model, tok: Tokenizer, prompt: str, max_new_tokens: int, temperature: float,
+                top_k: int | None, device: str) -> str:
+    """Continue `prompt` one token at a time until the model writes END or the length limit."""
+    prompt, _ = drop_unknown(prompt, tok)
+    room = max(model.block_size - max_new_tokens, model.block_size // 2)
+    start = fit_prompt(tok.encode(prompt), room) or [0]
+    idx = torch.tensor([start], dtype=torch.long, device=device)
+    new: list[int] = []
+    for _ in range(max_new_tokens):
+        idx = model.generate(idx, 1, temperature=temperature, top_k=top_k)
+        new.append(int(idx[0, -1]))
+        if END in tok.decode(new):
+            break
+    return cut_reply(tok.decode(new))

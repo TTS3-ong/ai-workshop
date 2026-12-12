@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hmac
 import math
+import shutil
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +21,16 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .benchmark import estimate_duration, suggested_steps
+from .chat import (
+    END,
+    ChatExamples,
+    chat_prompt,
+    drop_unknown,
+    list_chat_datasets,
+    load_conversations,
+    render,
+    write_reply,
+)
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig
@@ -123,6 +134,39 @@ class GenerateBody(BaseModel):
     max_new_tokens: int = Field(default=200, ge=1, le=2000)
     temperature: float = Field(default=1.0, gt=0, le=10)
     top_k: int | None = Field(default=None, ge=1)
+
+
+class FinetuneBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    dataset: str = Field(min_length=1)
+    train: TrainSpec = TrainSpec()
+
+
+class ChatPreviewBody(BaseModel):
+    source: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+
+
+class MessageBody(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=10_000)
+
+
+class ChatBody(BaseModel):
+    messages: list[MessageBody] = Field(min_length=1, max_length=2000)
+    max_new_tokens: int = Field(default=200, ge=1, le=1000)
+    temperature: float = Field(default=0.8, gt=0, le=10)
+    top_k: int | None = Field(default=40, ge=1)
+
+
+def finetune_train(train: TrainSpec, conversations: int, lr: float, batch_size: int) -> TrainConfig:
+    """Fine-tuning settings: the user's values, with the plan's defaults for the rest."""
+    t = train.model_dump(exclude_none=True)
+    t.setdefault("learning_rate", lr)
+    t.setdefault("batch_size", batch_size)
+    t.setdefault("max_steps", min(2000, max(100, round(3 * conversations / t["batch_size"]))))
+    t.setdefault("warmup_steps", min(100, t["max_steps"] // 10))
+    return TrainConfig.from_dict(t)
 
 
 # --- helpers ------------------------------------------------------------------
@@ -300,6 +344,7 @@ def create_app(
     # At most one model kept for text generation: run_id -> (checkpoint signature, device, model)
     model_cache: dict[str, tuple[tuple[int, int], str, GPT]] = {}
     app.state.model_cache = model_cache
+    app.state.manager = manager
 
     # One-entry caches, so live previews don't reload text or retrain BPE on every keystroke.
     text_cache: dict[tuple, str] = {}
@@ -468,6 +513,7 @@ def create_app(
         run = store.create(
             body.name,
             {
+                "kind": "pretrain",
                 "source": body.source,
                 "preset": body.preset,
                 "tokenizer": {"kind": tok.kind, "vocab_size": tok.vocab_size},
@@ -488,7 +534,14 @@ def create_app(
             params = count_params(ModelConfig.from_dict(s["settings"]["model"]))
         except (KeyError, TypeError):
             params = None
-        return {**s, "size_name": preset.name if preset else None, "params": params}
+        kind = s["settings"].get("kind", "pretrain")
+        out = {**s, "kind": kind, "size_name": preset.name if preset else None, "params": params}
+        if kind == "chat":
+            try:
+                out["parent_name"] = store.get(s["settings"]["parent"]).name
+            except (KeyError, TypeError):
+                out["parent_name"] = None
+        return out
 
     @app.get("/runs")
     def list_runs():
@@ -507,10 +560,22 @@ def create_app(
         if run.status == "finished":
             raise ApiError(409, "This run has already finished.")
         s = run.settings
+        kind = s.get("kind", "pretrain")
         tok = load_tokenizer(run.dir / "tokenizer.json")
-        cfg = ModelConfig.from_dict(s["model"])
-        text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
-        train_ids, val_ids = prepare(text, tok, cfg.block_size)
+        tc = TrainConfig.from_dict(s["train"])
+        if kind == "chat":
+            cfg = ModelConfig.from_dict(s["model"])
+            examples = ChatExamples(load_conversations(s["dataset"], data_dir), tok, cfg.block_size, tc.seed)
+            parent = None
+            if not run.checkpoint_path.exists():
+                try:
+                    parent = store.get(s["parent"])
+                except KeyError:
+                    raise ApiError(400, "The model this run starts from was deleted.") from None
+        else:
+            cfg = ModelConfig.from_dict(s["model"])
+            text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
+            train_ids, val_ids = prepare(text, tok, cfg.block_size)
 
         # Checking "busy" and starting must happen as one step, or two quick
         # clicks could start two trainers.
@@ -522,7 +587,17 @@ def create_app(
             model_cache.clear()  # give the memory of the chat model back to training
             _free_gpu_cache()
             try:
-                trainer = pretrain_trainer(run, cfg, TrainConfig.from_dict(s["train"]), tok, train_ids, val_ids, hw().device)
+                if kind == "chat":
+                    torch.manual_seed(tc.seed)
+                    model = GPT(cfg)
+                    if parent is not None:  # start from the parent's weights; a resume loads this run's own
+                        model.load_state_dict(parent.load_checkpoint()["model"])
+                    trainer = Trainer(
+                        run, tc, tok, model, examples, hw().device, ckpt_meta={"model_cfg": cfg.to_dict()},
+                        sample_prompt=chat_prompt([], "Hello! Who are you?"), sample_stop=END,
+                    )
+                else:
+                    trainer = pretrain_trainer(run, cfg, tc, tok, train_ids, val_ids, hw().device)
             except Exception as exc:
                 if _is_oom(exc):
                     _free_gpu_cache()
@@ -544,12 +619,109 @@ def create_app(
     def finish_run(run_id: str):
         """End a paused run early: it keeps its last checkpoint and can no longer train."""
         run = get_run(run_id)
+        if manager.busy() and manager.run_id == run_id and manager.stop_event.is_set():
+            manager.thread.join(10)  # paused, but the trainer thread is still finishing up
         if manager.busy() and manager.run_id == run_id:
             raise ApiError(409, "This run is training. Pause it first.")
         if not run.checkpoint_path.exists():
             raise ApiError(400, "This run has no trained model yet. Train it first.")
         run.set_status("finished")
         return run.summary()
+
+    def load_for_generation(run: Run, device: str):
+        """The run's model (kept in a one-model cache) and its tokenizer."""
+        st = run.checkpoint_path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        cached = model_cache.get(run.id)
+        if cached is None or cached[0] != sig or cached[1] != device:
+            model_cache.clear()
+            ckpt = run.load_checkpoint()
+            model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
+            model.load_state_dict(ckpt["model"])
+            del ckpt
+            model.to(device).eval()
+            model_cache[run.id] = (sig, device, model)
+        return model_cache[run.id][2], load_tokenizer(run.dir / "tokenizer.json")
+
+    def generation_failed(exc: Exception) -> None:
+        """Turn a failure while writing text into a clear 409 (the caller re-raises anything else)."""
+        model_cache.clear()
+        _free_gpu_cache()
+        if _is_oom(exc):
+            raise ApiError(409, f"Not enough memory to generate text. {OOM_SUGGESTION}") from None
+        if isinstance(exc, RuntimeError):
+            raise ApiError(
+                409, "This model could not write text. If its training diverged, train it again with a lower learning rate."
+            ) from None
+
+    def trained(run: Run) -> None:
+        if not run.checkpoint_path.exists():
+            raise ApiError(400, "This run has no trained model yet. Train it first.")
+
+    @app.get("/chat-datasets")
+    def chat_datasets():
+        return list_chat_datasets(data_dir)
+
+    @app.post("/chat-datasets/preview")
+    def chat_dataset_preview(body: ChatPreviewBody):
+        run = get_run(body.run_id)
+        convs = load_conversations(body.source, data_dir)
+        tok = load_tokenizer(run.dir / "tokenizer.json")
+        examples = ChatExamples(convs, tok, ModelConfig.from_dict(run.settings["model"]).block_size)
+        shown = [
+            [{"text": drop_unknown(text, tok)[0], "trained": trained_} for text, trained_ in render(c)]
+            for c in convs[:3]
+        ]
+        return {"conversations": len(convs), "examples": shown, "dropped_chars": examples.dropped_chars,
+                "tokens": examples.tokens}
+
+    @app.post("/runs/{run_id}/finetune")
+    def finetune(run_id: str, body: FinetuneBody):
+        parent = get_run(run_id)
+        trained(parent)
+        ps = parent.settings
+        tok = load_tokenizer(parent.dir / "tokenizer.json")
+        cfg = ModelConfig.from_dict(ps["model"])
+        convs = load_conversations(body.dataset, data_dir)
+        ChatExamples(convs, tok, cfg.block_size)  # surface data problems now, not at start
+        tc = finetune_train(body.train, len(convs), 1e-4, min(int(ps["train"]["batch_size"]), 16))
+        fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
+        if fit.status == "too_big":
+            raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
+        run = store.create(
+            body.name,
+            {
+                "kind": "chat",
+                "parent": parent.id,
+                "dataset": body.dataset,
+                "source": ps.get("source"),
+                "preset": ps.get("preset"),
+                "tokenizer": ps.get("tokenizer"),
+                "model": ps["model"],
+                "clean": ps.get("clean", {}),
+                "train": tc.to_dict(),
+                "fit": fit.to_dict(),
+            },
+        )
+        shutil.copyfile(parent.dir / "tokenizer.json", run.dir / "tokenizer.json")
+        return listed(run)
+
+    @app.post("/runs/{run_id}/chat")
+    def chat(run_id: str, body: ChatBody):
+        run = get_run(run_id)
+        trained(run)
+        if body.messages[-1].role != "user":
+            raise ApiError(400, "The last message must be from the user.")
+        device = "cpu" if manager.busy() else hw().device
+        history = [m.model_dump() for m in body.messages[:-1]]
+        try:
+            model, tok = load_for_generation(run, device)
+            reply = write_reply(model, tok, chat_prompt(history, body.messages[-1].content),
+                                body.max_new_tokens, body.temperature, body.top_k, device)
+        except Exception as exc:
+            generation_failed(exc)
+            raise
+        return {"reply": reply}
 
     @app.post("/runs/{run_id}/generate")
     def generate(run_id: str, body: GenerateBody):
@@ -558,32 +730,13 @@ def create_app(
             raise ApiError(400, "This run has no trained model yet. Train it first.")
         # While training runs, generate on the CPU so we don't take the GPU's memory.
         device = "cpu" if manager.busy() else hw().device
-        st = run.checkpoint_path.stat()
-        sig = (st.st_mtime_ns, st.st_size)
         try:
-            cached = model_cache.get(run_id)
-            if cached is None or cached[0] != sig or cached[1] != device:
-                model_cache.clear()
-                ckpt = run.load_checkpoint()
-                model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
-                model.load_state_dict(ckpt["model"])
-                del ckpt
-                model.to(device).eval()
-                model_cache[run_id] = (sig, device, model)
-            model = model_cache[run_id][2]
-            tok = load_tokenizer(run.dir / "tokenizer.json")
+            model, tok = load_for_generation(run, device)
             start = tok.encode(body.prompt) or tok.encode("\n")[:1] or [0]
             idx = torch.tensor([start], dtype=torch.long, device=device)
             out = model.generate(idx, body.max_new_tokens, temperature=body.temperature, top_k=body.top_k)
         except Exception as exc:
-            model_cache.clear()
-            _free_gpu_cache()
-            if _is_oom(exc):
-                raise ApiError(409, f"Not enough memory to generate text. {OOM_SUGGESTION}") from None
-            if isinstance(exc, RuntimeError):
-                raise ApiError(
-                    409, "This model could not write text. If its training diverged, train it again with a lower learning rate."
-                ) from None
+            generation_failed(exc)
             raise
         new_text = tok.decode(out[0, len(start) :].tolist())
         return {"text": body.prompt + new_text}

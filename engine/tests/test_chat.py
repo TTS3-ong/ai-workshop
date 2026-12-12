@@ -125,3 +125,28 @@ def test_chat_prompt_and_cut_reply():
 
 def test_fit_prompt_keeps_newest_tokens():
     assert fit_prompt(list(range(10)), 4) == [6, 7, 8, 9]
+
+
+class Echo(torch.nn.Module):
+    """Writes "a" forever (never the end marker) and records what it was shown."""
+
+    block_size = 16
+
+    def __init__(self, tok):
+        super().__init__()
+        self.tok, self.seen = tok, []
+
+    def generate(self, idx, n, temperature=1.0, top_k=None):
+        self.seen.append(idx.shape[1])
+        new = torch.tensor([self.tok.encode("a" * n)], dtype=torch.long)
+        return torch.cat([idx, new], dim=1)
+
+
+def test_write_reply_stops_at_the_length_limit_and_keeps_the_newest_prompt():
+    from aiw_engine.chat import write_reply
+
+    tok = CharTokenizer.train("abc User:Asint\n")
+    model = Echo(tok)
+    reply = write_reply(model, tok, chat_prompt([], "b" * 100), 5, 1.0, None, "cpu")
+    assert reply == "aaaaa"
+    assert model.seen[0] == 11  # block_size 16 - 5 new tokens
