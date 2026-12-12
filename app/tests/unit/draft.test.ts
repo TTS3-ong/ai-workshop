@@ -7,15 +7,15 @@ const tok = { kind: 'char' as const, vocabSize: null, actualVocab: 65 };
 const model = { kind: 'preset' as const, key: 'tiny', name: 'Tiny', params: 1, batchSize: 32, blockSize: 128, suggestedSteps: 500 };
 
 describe('stepStatus', () => {
-  test('a fresh draft: only data and runs are open, with exact reasons', () => {
+  test('a fresh draft: data, fine-tuning and runs are open, with exact reasons', () => {
     expect(stepStatus(initialDraft, false)).toEqual({
       data: { enabled: true, reason: null },
       tokenizer: { enabled: false, reason: 'Choose your data first.' },
       model: { enabled: false, reason: 'Choose a tokenizer first.' },
       training: { enabled: false, reason: 'Choose a model size first.' },
       generate: { enabled: false, reason: 'Train a model first.' },
-      finetune: { enabled: false, reason: 'Arrives in the next version.' },
-      chat: { enabled: false, reason: 'Arrives in the next version.' },
+      finetune: { enabled: true, reason: null },
+      chat: { enabled: false, reason: 'Train or fine-tune a model first.' },
       runs: { enabled: true, reason: null },
     });
   });
@@ -28,6 +28,7 @@ describe('stepStatus', () => {
     expect(stepStatus({ ...d, model }, false).training.enabled).toBe(true);
     expect(stepStatus({ ...initialDraft, activeRunId: 'r1' }, false).training.enabled).toBe(true);
     expect(stepStatus(initialDraft, true).generate.enabled).toBe(true);
+    expect(stepStatus(initialDraft, true).chat.enabled).toBe(true);
   });
 });
 

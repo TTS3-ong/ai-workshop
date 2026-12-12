@@ -130,3 +130,12 @@ describe('schedule', () => {
     expect(schedule(20000)).toEqual({ eval_every: 400, sample_every: 1000, checkpoint_every: 1000 });
   });
 });
+
+describe('finetuneSteps', () => {
+  test('three passes over the conversations, kept between 100 and 2000', async () => {
+    const { finetuneSteps } = await import('../../src/renderer/workshop/training');
+    expect(finetuneSteps(150, 4)).toBe(113); // round(112.5)
+    expect(finetuneSteps(10, 4)).toBe(100);
+    expect(finetuneSteps(15000, 4)).toBe(2000);
+  });
+});

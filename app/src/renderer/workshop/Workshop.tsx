@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { DraftContext, NavContext, RunsChangedContext } from './context';
 import { DataStep } from './DataStep';
 import { EngineBanner } from './EngineBanner';
+import { FinetuneStep } from './FinetuneStep';
 import { GenerateStep } from './GenerateStep';
 import { ModelStep } from './ModelStep';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
@@ -40,6 +41,7 @@ function stepView(key: StepKey): ReactNode {
   if (key === 'model') return <ModelStep />;
   if (key === 'training') return <TrainingStep />;
   if (key === 'generate') return <GenerateStep />;
+  if (key === 'finetune') return <FinetuneStep />;
   if (key === 'runs') return <RunsView />;
   const title = PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
@@ -62,11 +64,17 @@ export function Workshop() {
       if (r.status === 200 && Array.isArray(r.data)) setHasTrainedRun(r.data.some((x) => x.has_checkpoint));
     });
   }, [current, runsVersion]);
-  // A run that is training when the Workshop opens (e.g. after its window was closed) is shown in Training.
+  // A run that is training when the Workshop opens (e.g. after its window was closed) is shown
+  // in Training, or in Chat fine-tuning when it is a fine-tune.
   useEffect(() => {
-    void window.aiw.engineRequest<{ id: string; status: string }[]>('GET', '/runs').then((r) => {
+    void window.aiw.engineRequest<{ id: string; status: string; kind?: string }[]>('GET', '/runs').then((r) => {
       const running = r.status === 200 && Array.isArray(r.data) ? r.data.find((x) => x.status === 'running') : undefined;
-      if (running) setDraft((d) => (d.activeRunId ? d : { ...d, activeRunId: running.id }));
+      if (!running) return;
+      if (running.kind === 'chat' || running.kind === 'open') {
+        setDraft((d) => (d.finetuneRunId ? d : { ...d, finetuneRunId: running.id }));
+      } else {
+        setDraft((d) => (d.activeRunId ? d : { ...d, activeRunId: running.id }));
+      }
     });
   }, []);
 

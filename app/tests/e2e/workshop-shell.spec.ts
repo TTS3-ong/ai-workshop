@@ -17,8 +17,9 @@ test('the workshop shows the guided path and locks steps until they are ready', 
   await expect(w.getByRole('heading', { level: 2, name: 'Data' })).toBeVisible();
   await expect(nav.getByRole('button', { name: /^2 Tokenizer/ })).toBeDisabled();
   await expect(nav.getByText('Choose your data first.')).toBeVisible();
+  await expect(nav.getByRole('button', { name: /^6 Chat fine-tuning/ })).toBeEnabled();
   await expect(nav.getByRole('button', { name: /^7 Chat\b/ })).toBeDisabled();
-  await expect(nav.getByText('Arrives in the next version.').first()).toBeVisible();
+  await expect(nav.getByText('Train or fine-tune a model first.')).toBeVisible();
 
   const pid = await app.evaluate(() => (globalThis as any).__aiwTest.enginePid());
   process.kill(pid);

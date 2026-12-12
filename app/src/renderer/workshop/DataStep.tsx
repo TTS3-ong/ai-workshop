@@ -120,7 +120,7 @@ export function DataStep() {
         </div>
       </div>
 
-      {DOWNLOADABLE.filter((x) => !datasets.some((d) => !d.builtin && d.key === x.key)).map((x) => {
+      {DOWNLOADABLE.filter((x) => x.folder === 'datasets' && !datasets.some((d) => !d.builtin && d.key === x.key)).map((x) => {
         const dl = downloads[x.key];
         return (
           <div className="card" key={x.key}>

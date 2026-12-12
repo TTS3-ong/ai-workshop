@@ -1,0 +1,240 @@
+import { useEffect, useRef, useState } from 'react';
+import { formatGB } from '../format';
+import { useRunsChanged } from './context';
+import { LossChart, SERIES_COLORS } from './LossChart';
+import { formatDuration, liveFromDetail, reduceLive, timeLeftSeconds, type Live, type RunDetail } from './training';
+
+/** Open-model runs have no settings.model: their context is 512 tokens. */
+type Detail = RunDetail & {
+  id: string;
+  name: string;
+  settings: RunDetail['settings'] & { train: { batch_size: number }; model?: { block_size: number } };
+};
+
+function statusText(s: Live['status']): string {
+  switch (s) {
+    case 'running':
+      return 'Training…';
+    case 'paused':
+      return 'Paused';
+    case 'finished':
+      return 'Finished';
+    case 'error':
+      return 'Stopped by an error';
+    default:
+      return 'Not started yet';
+  }
+}
+
+export function errorOf(r: { data: unknown }, fallback: string): string {
+  return (r.data as { error?: string } | null)?.error ?? fallback;
+}
+
+/** Counts the times the engine has come back after being down, so a live view can reload. */
+function useEngineReturns(onDown: () => void): number {
+  const [returns, setReturns] = useState(0);
+  const wasDown = useRef(false);
+  const down = useRef(onDown);
+  down.current = onDown;
+  useEffect(() => {
+    return window.aiw.onLauncherState((st) => {
+      if (st.engine.status !== 'ready') {
+        if (!wasDown.current) down.current();
+        wasDown.current = true;
+      } else if (wasDown.current) {
+        wasDown.current = false;
+        setReturns((n) => n + 1);
+      }
+    });
+  }, []);
+  return returns;
+}
+
+/** A run as it trains: progress, controls, the loss chart and samples. Used by Training and Fine-tuning. */
+export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => void) | null }) {
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pending, setPending] = useState<'pause' | 'resume' | 'end' | null>(null);
+  const endAfterStop = useRef(false);
+  const runsChanged = useRunsChanged();
+  // While the engine is down no answer to Pause or End will come: release the buttons.
+  const engineReturns = useEngineReturns(() => {
+    endAfterStop.current = false;
+    setPending(null);
+  });
+
+  // Subscribe first, then load what is saved, so no event falls between the two.
+  useEffect(() => {
+    let loaded = false;
+    const buffer: { type: string; [k: string]: unknown }[] = [];
+    const off = window.aiw.subscribeRun(runId, (raw) => {
+      const e = raw as { type: string; [k: string]: unknown };
+      if (e.type === 'checkpoint' || e.type === 'stopped' || e.type === 'finished') runsChanged();
+      if (loaded) setLive((s) => (s ? reduceLive(s, e) : s));
+      else buffer.push(e);
+    });
+    void window.aiw.engineRequest<Detail>('GET', `/runs/${runId}`).then((r) => {
+      if (r.status !== 200) {
+        setLoadError(errorOf(r, 'This run could not be loaded.'));
+        return;
+      }
+      let s = liveFromDetail(r.data);
+      const lastEval = Math.max(-1, ...s.evals.map((x) => x.step));
+      const lastSample = Math.max(-1, ...s.samples.map((x) => x.step));
+      for (const e of buffer) {
+        if (e.type === 'eval' && Number(e.step) <= lastEval) continue;
+        if (e.type === 'sample' && Number(e.step) <= lastSample) continue;
+        s = reduceLive(s, e);
+      }
+      loaded = true;
+      setDetail(r.data);
+      setLive(s);
+    });
+    return off;
+  }, [runId, runsChanged, engineReturns]);
+
+  // "End training" on a running run: pause first, then finish once it has stopped.
+  useEffect(() => {
+    if (live?.status === 'paused' && endAfterStop.current) {
+      endAfterStop.current = false;
+      void finish();
+    }
+    if (live && pending === 'pause' && live.status !== 'running') setPending(null);
+    if (live && pending === 'resume' && live.status === 'running') setPending(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live?.status]);
+
+  async function finish() {
+    const r = await window.aiw.engineRequest('POST', `/runs/${runId}/finish`);
+    setPending(null);
+    if (r.status === 200) {
+      setLive((s) => (s ? { ...s, status: 'finished' } : s));
+      runsChanged();
+    }
+    else setActionError(errorOf(r, 'The run could not be ended.'));
+  }
+
+  async function pause() {
+    setActionError(null);
+    setPending('pause');
+    const r = await window.aiw.engineRequest('POST', `/runs/${runId}/stop`);
+    if (r.status !== 200) {
+      setPending(null);
+      setActionError(errorOf(r, 'The run could not be paused.'));
+    }
+  }
+
+  async function resume() {
+    setActionError(null);
+    setPending('resume');
+    const r = await window.aiw.engineRequest('POST', `/runs/${runId}/start`);
+    if (r.status !== 200) {
+      setPending(null);
+      setActionError(errorOf(r, 'The run could not continue.'));
+    } else {
+      setLive((s) => (s ? { ...s, status: 'running', error: null } : s));
+    }
+  }
+
+  async function end() {
+    setActionError(null);
+    setPending('end');
+    if (live?.status === 'running') {
+      endAfterStop.current = true;
+      const r = await window.aiw.engineRequest('POST', `/runs/${runId}/stop`);
+      if (r.status !== 200) {
+        endAfterStop.current = false;
+        setPending(null);
+        setActionError(errorOf(r, 'The run could not be ended.'));
+      }
+    } else {
+      await finish();
+    }
+  }
+
+  if (loadError) return <p className="error-text">{loadError}</p>;
+  if (!live || !detail) return <p className="muted">Loading the run…</p>;
+
+  const left = live.status === 'running' ? timeLeftSeconds(live, detail.settings.train.batch_size, detail.settings.model?.block_size ?? 512) : null;
+  const series = [
+    { name: 'Training loss', color: SERIES_COLORS[0], points: live.losses.map((p) => ({ x: p.step, y: p.loss })) },
+    { name: 'Validation loss', color: SERIES_COLORS[1], points: live.evals.map((p) => ({ x: p.step, y: p.val })) },
+  ];
+  const canPause = live.status === 'running';
+  const canResume = live.status === 'paused' || live.status === 'error' || live.status === 'created';
+
+  return (
+    <>
+      <div className="card">
+        <h3>{detail.name}</h3>
+        <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
+        <section className="train-progress" aria-label="Training progress">
+          <progress max={live.maxSteps} value={live.step} />
+          <p>
+            Step {live.step.toLocaleString('en')} of {live.maxSteps.toLocaleString('en')}
+          </p>
+          <ul className="train-stats">
+            {left !== null && <li>About {formatDuration(left)} left</li>}
+            {live.status === 'running' && live.tokensPerSec !== null && (
+              <li>{Math.round(live.tokensPerSec).toLocaleString('en')} tokens per second</li>
+            )}
+            {live.status === 'running' && live.memoryBytes !== null && <li>Memory in use: {formatGB(live.memoryBytes)}</li>}
+          </ul>
+        </section>
+        {live.error && (
+          <div className="run-error" role="alert">
+            <p>{live.error.message}</p>
+            <p className="muted">{live.error.suggestion}</p>
+          </div>
+        )}
+        {actionError && (
+          <p className="error-text" role="alert">
+            {actionError}
+          </p>
+        )}
+        {live.status !== 'finished' && (
+          <div className="actions">
+            {canPause && (
+              <button disabled={pending !== null} onClick={() => void pause()}>
+                {pending === 'pause' ? 'Pausing…' : 'Pause'}
+              </button>
+            )}
+            {canResume && (
+              <button className="primary" disabled={pending !== null} onClick={() => void resume()}>
+                {live.status === 'created' ? 'Start training' : 'Resume'}
+              </button>
+            )}
+            {live.status !== 'created' && (
+              <button disabled={pending !== null} onClick={() => void end()}>
+                {pending === 'end' ? 'Ending…' : 'End training'}
+              </button>
+            )}
+          </div>
+        )}
+        {onNewRun && live.status !== 'running' && live.status !== 'created' && pending === null && (
+          <div className="actions">
+            <button onClick={onNewRun}>New run</button>
+          </div>
+        )}
+      </div>
+      <LossChart series={series} />
+      <div className="card">
+        <h3>Watch it learn</h3>
+        {live.samples.length === 0 ? (
+          <p className="muted small">The model writes a short sample every so often. The first one appears soon.</p>
+        ) : (
+          <ol className="samples" aria-label="Watch it learn">
+            {[...live.samples].reverse().map((s) => (
+              <li key={s.step}>
+                <span className="muted small">Step {s.step.toLocaleString('en')}</span>
+                <pre>{s.text}</pre>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </>
+  );
+}

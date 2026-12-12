@@ -1,7 +1,7 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
 import { initialDraft, type Draft, type StepKey } from './draft';
 
-export const DraftContext = createContext<[Draft, (d: Draft) => void]>([initialDraft, () => {}]);
+export const DraftContext = createContext<[Draft, Dispatch<SetStateAction<Draft>>]>([initialDraft, () => {}]);
 /** The choices made so far, shared by all steps. */
 export const useDraft = () => useContext(DraftContext);
 

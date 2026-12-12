@@ -1,0 +1,382 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { DOWNLOADABLE } from '../../shared/catalog';
+import type { DatasetEvent, EngineResponse } from '../../shared/types';
+import { formatBytes } from '../format';
+import { ChatFormatDiagram } from './ChatFormatDiagram';
+import { useDraft } from './context';
+import { errorOf, LiveRun } from './LiveRun';
+import { StepFrame } from './StepFrame';
+import { finetuneSteps, schedule } from './training';
+
+const MAX_STEPS = 10_000_000;
+
+export type RunRow = {
+  id: string;
+  name: string;
+  kind?: string;
+  status: string;
+  has_checkpoint: boolean;
+  created_at: string;
+  settings: { train: { batch_size: number } };
+};
+type ChatDataset = { key: string; name: string; source: string; conversations: number; builtin: boolean; error?: string };
+type Segment = { text: string; trained: boolean };
+type Preview = { conversations: number; examples: Segment[][]; dropped_chars: number; tokens: number };
+/** Which model's tokenizer and context the preview uses. */
+export type PreviewTarget = { run_id: string } | { open_model: string };
+type FinetuneBody = { name: string; dataset: string; train: Record<string, number> };
+
+const learn = (
+  <>
+    <p>
+      <strong>Pretraining</strong> is what step 4 did: the model read lots of text and learned how language goes. It can continue any
+      text, but it doesn't know it should answer you. <strong>Fine-tuning</strong> is a short extra training on examples of the behaviour you
+      want, here conversations. It uses a lower learning rate (smaller nudges to the weights), so the model keeps what it already knew.
+    </p>
+    <p>Every conversation is written out in one plain format, the same one the Chat step uses later:</p>
+    <ChatFormatDiagram />
+    <p>
+      Only the assistant's words are trained. The model still reads the question, but its guesses there don't count, so it learns to
+      answer rather than to ask. The blank line at the end teaches it when to stop.
+    </p>
+    <p>
+      A tiny model learns the shape of a conversation long before it says anything sensible: expect turns that look right with words
+      that don't make sense yet.
+    </p>
+  </>
+);
+
+/** The conversation sets, with a download card for the larger one. */
+function Conversations({ value, onChange }: { value: ChatDataset | null; onChange: (d: ChatDataset) => void }) {
+  const [sets, setSets] = useState<ChatDataset[]>([]);
+  const [dl, setDl] = useState<Record<string, { received: number; total: number | null } | { error: string }>>({});
+  const changed = useRef(onChange);
+  changed.current = onChange;
+  const chosen = useRef(value);
+  chosen.current = value;
+
+  const load = async () => {
+    const r = await window.aiw.engineRequest<ChatDataset[]>('GET', '/chat-datasets');
+    if (r.status !== 200 || !Array.isArray(r.data)) return;
+    setSets(r.data);
+    const keep = r.data.find((d) => d.source === chosen.current?.source && !d.error);
+    if (!keep && r.data[0]) changed.current(r.data[0]);
+  };
+  useEffect(() => {
+    void load();
+    return window.aiw.onDatasetEvent((e: DatasetEvent) => {
+      setDl((d) => {
+        const next = { ...d };
+        if (e.type === 'progress') next[e.key] = { received: e.receivedBytes, total: e.totalBytes };
+        else if (e.type === 'error') next[e.key] = { error: e.message };
+        else delete next[e.key];
+        return next;
+      });
+      if (e.type === 'done') void load();
+    });
+  }, []);
+
+  const downloadable = DOWNLOADABLE.filter((x) => x.folder === 'chat' && !sets.some((d) => !d.builtin && d.key === x.key));
+  return (
+    <div className="card">
+      <h3>Conversations to learn from</h3>
+      <div className="choices" role="radiogroup" aria-label="Conversations">
+        {sets.map((d) => (
+          <button
+            key={d.source}
+            role="radio"
+            aria-checked={value?.source === d.source}
+            className="choice"
+            disabled={Boolean(d.error)}
+            onClick={() => onChange(d)}
+          >
+            <span className="choice-name">{d.name}</span>{' '}
+            <span className="muted small">{d.error ?? `${d.conversations.toLocaleString('en')} conversations`}</span>
+          </button>
+        ))}
+      </div>
+      {downloadable.map((x) => {
+        const state = dl[x.key];
+        return (
+          <div className="download-row" key={x.key}>
+            <p className="small">
+              <strong>{x.name}</strong>
+              <span className="muted">
+                {' '}
+                {x.blurb} Licence: {x.license}. Downloaded from the internet once, then stored on this computer.
+              </span>
+            </p>
+            {state && 'received' in state ? (
+              <div className="row-actions">
+                <progress aria-label={`Downloading ${x.name}`} value={state.received} max={state.total ?? x.approxBytes} />
+                <span className="muted small">{formatBytes(state.received)}</span>
+                <button onClick={() => void window.aiw.cancelDownload(x.key)}>Cancel</button>
+              </div>
+            ) : (
+              <div className="row-actions">
+                <button
+                  onClick={() => {
+                    setDl((d) => ({ ...d, [x.key]: { received: 0, total: null } }));
+                    void window.aiw.downloadDataset(x.key);
+                  }}
+                >
+                  Download (~{Math.round(x.approxBytes / 1e6)} MB)
+                </button>
+                {state && 'error' in state && <p className="error-text">{state.error}</p>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The first conversations as the model will see them, with the trained words highlighted. */
+function ConversationPreview({ source, target }: { source: string; target: PreviewTarget }) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const targetKey = JSON.stringify(target);
+  useEffect(() => {
+    let current = true;
+    setPreview(null);
+    setError(null);
+    void window.aiw.engineRequest<Preview>('POST', '/chat-datasets/preview', { source, ...target }).then((r) => {
+      if (!current) return;
+      if (r.status === 200) setPreview(r.data);
+      else setError(errorOf(r, 'These conversations could not be read.'));
+    });
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, targetKey]);
+
+  return (
+    <section className="card" aria-label="Conversation preview">
+      <h3>What the model will see</h3>
+      {error && <p className="error-text">{error}</p>}
+      {!preview && !error && <p className="muted small">Reading the conversations…</p>}
+      {preview && (
+        <>
+          <ol className="chat-examples">
+            {preview.examples.slice(0, 2).map((segments, i) => (
+              <li key={i}>
+                <pre>
+                  {segments.map((s, j) =>
+                    s.trained ? <mark key={j}>{s.text.replace(/\n+$/, '')}</mark> : <span key={j}>{s.text}</span>,
+                  )}
+                </pre>
+              </li>
+            ))}
+          </ol>
+          <p className="small">Only the highlighted words are trained.</p>
+          {preview.dropped_chars > 0 && (
+            <p className="small warn-text">
+              {preview.dropped_chars.toLocaleString('en')} characters in these conversations are not in your model's tokenizer and will be
+              left out.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Conversations, preview and settings, then "Start fine-tuning". Shared by both tracks. */
+export function FinetuneForm(props: {
+  title: string;
+  target: PreviewTarget;
+  defaultName: string;
+  defaultLr: string;
+  defaultBatch: number;
+  create: (body: FinetuneBody) => Promise<EngineResponse<{ id: string }>>;
+  onStarted: (id: string) => void;
+}) {
+  const [dataset, setDataset] = useState<ChatDataset | null>(null);
+  const [name, setName] = useState(props.defaultName);
+  const [steps, setSteps] = useState<string | null>(null); // null: follow the default
+  const [batch, setBatch] = useState(String(props.defaultBatch));
+  const [lr, setLr] = useState(props.defaultLr);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const created = useRef<{ id: string; key: string } | null>(null);
+
+  useEffect(() => {
+    setName(props.defaultName);
+    setBatch(String(props.defaultBatch));
+    setLr(props.defaultLr);
+    setSteps(null);
+  }, [props.defaultName, props.defaultBatch, props.defaultLr]);
+
+  const batchN = Number(batch);
+  const batchOk = Number.isInteger(batchN) && batchN >= 1 && batchN <= 4096;
+  const stepsText = steps ?? String(finetuneSteps(dataset?.conversations ?? 0, batchOk ? batchN : props.defaultBatch));
+  const maxSteps = Number(stepsText);
+  const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;
+  const lrOk = Number(lr) > 0 && Number(lr) <= 1;
+  const ok = Boolean(dataset) && stepsOk && batchOk && lrOk && name.trim() !== '';
+
+  async function start() {
+    setBusy(true);
+    setError(null);
+    try {
+      const body: FinetuneBody = {
+        name: name.trim(),
+        dataset: dataset!.source,
+        train: { max_steps: maxSteps, batch_size: batchN, learning_rate: Number(lr), ...schedule(maxSteps) },
+      };
+      // A run that was created but could not start is started again, while nothing changed.
+      const key = JSON.stringify([props.target, body]);
+      if (created.current?.key !== key) {
+        const r = await props.create(body);
+        if (r.status !== 200) {
+          setError(errorOf(r, 'The fine-tuning run could not be created.'));
+          return;
+        }
+        created.current = { id: r.data.id, key };
+      }
+      const id = created.current.id;
+      const s = await window.aiw.engineRequest('POST', `/runs/${id}/start`);
+      if (s.status !== 200) {
+        setError(errorOf(s, 'The fine-tuning run could not start.'));
+        return;
+      }
+      props.onStarted(id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Conversations value={dataset} onChange={setDataset} />
+      {dataset && <ConversationPreview source={dataset.source} target={props.target} />}
+      <div className="card">
+        <h3>{props.title}</h3>
+        <label className="field">
+          <span>Name</span>
+          <input type="text" className="wide" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+        </label>
+        <label className="field">
+          <span>Fine-tuning steps</span>
+          <input type="number" min={1} max={MAX_STEPS} value={stepsText} onChange={(e) => setSteps(e.target.value)} />
+        </label>
+        {!stepsOk && <p className="error-text small">Fine-tuning steps must be a whole number from 1 to 10,000,000.</p>}
+        <details className="advanced">
+          <summary>Advanced</summary>
+          <label className="field">
+            <span>Learning rate</span>
+            <input type="text" value={lr} onChange={(e) => setLr(e.target.value)} />
+          </label>
+          {!lrOk && <p className="error-text small">The learning rate must be a number above 0 and at most 1.</p>}
+          <label className="field">
+            <span>Batch size</span>
+            <input type="number" min={1} max={4096} value={batch} onChange={(e) => setBatch(e.target.value)} />
+          </label>
+          {!batchOk && <p className="error-text small">Batch size must be a whole number from 1 to 4096.</p>}
+        </details>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button className="primary" disabled={!ok || busy} onClick={() => void start()}>
+            {busy ? 'Starting…' : 'Start fine-tuning'}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Track 1: a model trained in step 4 (or an earlier fine-tune of one). */
+function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
+  const [draft] = useDraft();
+  const [runs, setRuns] = useState<RunRow[] | null>(null);
+  const [parentId, setParentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void window.aiw.engineRequest<RunRow[]>('GET', '/runs').then((r) => {
+      const list = r.status === 200 && Array.isArray(r.data) ? r.data.filter((x) => x.has_checkpoint && x.kind !== 'open') : [];
+      setRuns(list);
+      setParentId(list.find((x) => x.id === draft.activeRunId)?.id ?? list[0]?.id ?? null);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (runs === null) return <p className="muted">Loading your models…</p>;
+  if (runs.length === 0) return <p className="muted">Train a model in step 4 first, or choose an open model.</p>;
+  const parent = runs.find((x) => x.id === parentId) ?? runs[0];
+
+  return (
+    <>
+      <div className="card">
+        <h3>Start from your model</h3>
+        <label className="field">
+          <span>Model</span>
+          <select className="wide" value={parent.id} onChange={(e) => setParentId(e.target.value)}>
+            {runs.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <FinetuneForm
+        title={`Fine-tune ${parent.name}`}
+        target={{ run_id: parent.id }}
+        defaultName={`${parent.name} (chat)`}
+        defaultLr="1e-4"
+        defaultBatch={Math.min(parent.settings.train.batch_size, 16)}
+        create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/runs/${parent.id}/finetune`, body)}
+        onStarted={onStarted}
+      />
+    </>
+  );
+}
+
+type Track = 'own' | 'open';
+
+function TrackChoice({ value, onChange }: { value: Track; onChange: (t: Track) => void }) {
+  const options: { key: Track; label: string; note: ReactNode }[] = [
+    { key: 'own', label: 'Your own model', note: 'The model you trained in step 4' },
+    { key: 'open', label: 'An open model', note: 'A small model others pretrained, downloaded once' },
+  ];
+  return (
+    <div className="card">
+      <h3>Which model becomes your chatbot?</h3>
+      <div className="choices" role="radiogroup" aria-label="Start from">
+        {options.map((o) => (
+          <button key={o.key} role="radio" aria-label={o.label} aria-checked={value === o.key} className="choice" onClick={() => onChange(o.key)}>
+            <span className="choice-name">{o.label}</span> <span className="muted small">{o.note}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function FinetuneStep() {
+  const [draft, setDraft] = useDraft();
+  const [track, setTrack] = useState<Track>('own');
+  const started = (id: string) => setDraft((d) => ({ ...d, finetuneRunId: id }));
+  return (
+    <StepFrame title="Chat fine-tuning" learn={learn}>
+      {draft.finetuneRunId ? (
+        <LiveRun
+          key={draft.finetuneRunId}
+          runId={draft.finetuneRunId}
+          onNewRun={() => setDraft((d) => ({ ...d, finetuneRunId: null }))}
+        />
+      ) : (
+        <>
+          <TrackChoice value={track} onChange={setTrack} />
+          {track === 'own' && <OwnTrack onStarted={started} />}
+        </>
+      )}
+    </StepFrame>
+  );
+}

@@ -24,6 +24,8 @@ export interface Draft {
   tokenizer: { kind: 'char' | 'bpe'; vocabSize: number | null; actualVocab: number } | null;
   model: ModelChoice | null;
   activeRunId: string | null;
+  /** The fine-tuning run shown in step 6 (own or open model). */
+  finetuneRunId: string | null;
 }
 
 export const initialDraft: Draft = {
@@ -32,6 +34,7 @@ export const initialDraft: Draft = {
   tokenizer: null,
   model: null,
   activeRunId: null,
+  finetuneRunId: null,
 };
 
 type Status = { enabled: boolean; reason: string | null };
@@ -45,8 +48,9 @@ export function stepStatus(d: Draft, hasTrainedRun: boolean): Record<StepKey, St
     model: d.tokenizer ? open : closed('Choose a tokenizer first.'),
     training: d.model || d.activeRunId ? open : closed('Choose a model size first.'),
     generate: hasTrainedRun ? open : closed('Train a model first.'),
-    finetune: closed('Arrives in the next version.'),
-    chat: closed('Arrives in the next version.'),
+    // Open to everyone: the open-model track needs no trained run.
+    finetune: open,
+    chat: hasTrainedRun ? open : closed('Train or fine-tune a model first.'),
     runs: open,
   };
 }

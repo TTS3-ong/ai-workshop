@@ -103,3 +103,8 @@ export function formatDuration(seconds: number): string {
   if (min < 60) return `${min} min`;
   return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
 }
+
+/** Default fine-tuning length: about three passes over the conversations, from 100 to 2000 steps. */
+export function finetuneSteps(conversations: number, batchSize: number): number {
+  return Math.min(2000, Math.max(100, Math.round((3 * conversations) / Math.max(1, batchSize))));
+}
