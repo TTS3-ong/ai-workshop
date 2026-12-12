@@ -72,8 +72,9 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
   const [lr, setLr] = useState('3e-4');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A run that was created but could not start is started again, not created twice.
-  const created = useRef<string | null>(null);
+  // A run that was created but could not start is started again (not created twice),
+  // but only while the settings are unchanged: edited settings make a new run.
+  const created = useRef<{ id: string; body: string } | null>(null);
 
   const maxSteps = Number(steps);
   const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;
@@ -85,29 +86,31 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
     setBusy(true);
     setError(null);
     try {
-      if (!created.current) {
-        const tok = draft.tokenizer!;
-        const body = {
-          name: name.trim(),
-          source: draft.data!.source,
-          clean: draft.clean,
-          tokenizer: { kind: tok.kind, vocab_size: tok.kind === 'bpe' ? tok.vocabSize : null },
-          ...(model.kind === 'preset' ? { preset: model.key } : { model: model.spec }),
-          train: { max_steps: maxSteps, batch_size: Number(batch), learning_rate: Number(lr), ...schedule(maxSteps) },
-        };
+      const tok = draft.tokenizer!;
+      const body = {
+        name: name.trim(),
+        source: draft.data!.source,
+        clean: draft.clean,
+        tokenizer: { kind: tok.kind, vocab_size: tok.kind === 'bpe' ? tok.vocabSize : null },
+        ...(model.kind === 'preset' ? { preset: model.key } : { model: model.spec }),
+        train: { max_steps: maxSteps, batch_size: Number(batch), learning_rate: Number(lr), ...schedule(maxSteps) },
+      };
+      const key = JSON.stringify(body);
+      if (created.current?.body !== key) {
         const r = await window.aiw.engineRequest<{ id: string }>('POST', '/runs', body);
         if (r.status !== 200) {
           setError(errorOf(r, 'The run could not be created.'));
           return;
         }
-        created.current = r.data.id;
+        created.current = { id: r.data.id, body: key };
       }
-      const s = await window.aiw.engineRequest('POST', `/runs/${created.current}/start`);
+      const id = created.current.id;
+      const s = await window.aiw.engineRequest('POST', `/runs/${id}/start`);
       if (s.status !== 200) {
         setError(errorOf(s, 'The run could not start.'));
         return;
       }
-      onStarted(created.current);
+      onStarted(id);
     } finally {
       setBusy(false);
     }
@@ -152,7 +155,27 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
   );
 }
 
-function LiveRun({ runId }: { runId: string }) {
+/** Counts the times the engine has come back after being down, so a live view can reload. */
+function useEngineReturns(onDown: () => void): number {
+  const [returns, setReturns] = useState(0);
+  const wasDown = useRef(false);
+  const down = useRef(onDown);
+  down.current = onDown;
+  useEffect(() => {
+    return window.aiw.onLauncherState((st) => {
+      if (st.engine.status !== 'ready') {
+        if (!wasDown.current) down.current();
+        wasDown.current = true;
+      } else if (wasDown.current) {
+        wasDown.current = false;
+        setReturns((n) => n + 1);
+      }
+    });
+  }, []);
+  return returns;
+}
+
+function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => void) | null }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -160,6 +183,11 @@ function LiveRun({ runId }: { runId: string }) {
   const [pending, setPending] = useState<'pause' | 'resume' | 'end' | null>(null);
   const endAfterStop = useRef(false);
   const runsChanged = useRunsChanged();
+  // While the engine is down no answer to Pause or End will come: release the buttons.
+  const engineReturns = useEngineReturns(() => {
+    endAfterStop.current = false;
+    setPending(null);
+  });
 
   // Subscribe first, then load what is saved, so no event falls between the two.
   useEffect(() => {
@@ -189,7 +217,7 @@ function LiveRun({ runId }: { runId: string }) {
       setLive(s);
     });
     return off;
-  }, [runId, runsChanged]);
+  }, [runId, runsChanged, engineReturns]);
 
   // "End training" on a running run: pause first, then finish once it has stopped.
   useEffect(() => {
@@ -309,6 +337,11 @@ function LiveRun({ runId }: { runId: string }) {
             )}
           </div>
         )}
+        {onNewRun && live.status !== 'running' && live.status !== 'created' && pending === null && (
+          <div className="actions">
+            <button onClick={onNewRun}>New run</button>
+          </div>
+        )}
       </div>
       <LossChart series={series} />
       <div className="card">
@@ -335,7 +368,11 @@ export function TrainingStep() {
   return (
     <StepFrame title="Training" learn={learn}>
       {draft.activeRunId ? (
-        <LiveRun key={draft.activeRunId} runId={draft.activeRunId} />
+        <LiveRun
+          key={draft.activeRunId}
+          runId={draft.activeRunId}
+          onNewRun={draft.model ? () => setDraft({ ...draft, activeRunId: null }) : null}
+        />
       ) : draft.model ? (
         <StartForm draft={draft} onStarted={(id) => setDraft({ ...draft, activeRunId: id })} />
       ) : (
