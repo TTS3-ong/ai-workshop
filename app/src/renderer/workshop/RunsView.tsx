@@ -11,10 +11,13 @@ interface RunRow {
   created_at: string;
   size_name: string | null;
   params: number | null;
+  kind?: 'pretrain' | 'chat' | 'open';
+  parent_name?: string | null;
   settings: {
     source: string;
+    dataset?: string;
     tokenizer: { kind: 'char' | 'bpe'; vocab_size: number };
-    model: { block_size: number };
+    model?: { block_size: number };
     train: { max_steps: number; batch_size: number; learning_rate: number };
     clean?: { lowercase?: boolean; collapse_whitespace?: boolean; ascii_only?: boolean };
   };
@@ -52,7 +55,14 @@ function sizeOf(r: RunRow): string {
   return r.params !== null ? `Custom (${formatParams(r.params)})` : 'Custom';
 }
 
+function typeOf(r: RunRow): string {
+  if (r.kind === 'open') return 'Open model, chat fine-tune';
+  if (r.kind === 'chat') return `Chat fine-tune of ${r.parent_name ?? 'a deleted run'}`;
+  return 'Pretrained';
+}
+
 function tokenizerOf(r: RunRow): string {
+  if (r.kind === 'open') return "Open model's";
   return r.settings.tokenizer.kind === 'char' ? 'Characters' : `Word pieces, ${r.settings.tokenizer.vocab_size}`;
 }
 
@@ -72,7 +82,7 @@ function formatDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-function Compare({ ids, dataName }: { ids: string[]; dataName: (source: string) => string }) {
+function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => string }) {
   const [details, setDetails] = useState<RunDetail[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,13 +108,14 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (source: string) 
     points: d.metrics.map((m) => ({ x: m.step, y: m.val_loss ?? NaN })),
   }));
   const rows: [string, (d: RunDetail) => string][] = [
+    ['Type', typeOf],
     ['Model size', sizeOf],
     ['Parameters', (d) => (d.params !== null ? formatParams(d.params) : '—')],
-    ['Context length', (d) => String(d.settings.model.block_size)],
+    ['Context length', (d) => (d.kind === 'open' ? '512' : String(d.settings.model?.block_size ?? '—'))],
     ['Batch size', (d) => String(d.settings.train.batch_size)],
     ['Steps', (d) => d.settings.train.max_steps.toLocaleString('en')],
     ['Learning rate', (d) => String(d.settings.train.learning_rate)],
-    ['Data', (d) => dataName(d.settings.source)],
+    ['Data', dataName],
     ['Cleaning', cleaningOf],
     ['Tokenizer', tokenizerOf],
     ['Best validation loss', bestValidation],
@@ -168,6 +179,7 @@ export function RunsView() {
   const goTo = useGoTo();
   const [runs, setRuns] = useState<RunRow[] | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [chatNames, setChatNames] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [compared, setCompared] = useState<string[] | null>(null);
@@ -183,9 +195,19 @@ export function RunsView() {
     void window.aiw.engineRequest<{ source: string; name: string }[]>('GET', '/datasets').then((r) => {
       if (r.status === 200 && Array.isArray(r.data)) setNames(Object.fromEntries(r.data.map((d) => [d.source, d.name])));
     });
+    void window.aiw.engineRequest<{ source: string; name: string }[]>('GET', '/chat-datasets').then((r) => {
+      if (r.status === 200 && Array.isArray(r.data)) setChatNames(Object.fromEntries(r.data.map((d) => [d.source, d.name])));
+    });
   }, []);
 
-  const dataName = (source: string) => names[source] ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
+  const dataName = (r: RunRow) => {
+    if ((r.kind === 'chat' || r.kind === 'open') && r.settings.dataset) {
+      const d = r.settings.dataset;
+      return chatNames[d] ?? d.replace(/\.jsonl$/, '');
+    }
+    const source = r.settings.source;
+    return names[source] ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
+  };
 
   function toggle(id: string, on: boolean) {
     setChecked((c) => (on ? [...c, id] : c.filter((x) => x !== id)));
@@ -216,6 +238,7 @@ export function RunsView() {
                     <span className="visually-hidden">Select</span>
                   </th>
                   <th scope="col">Name</th>
+                  <th scope="col">Type</th>
                   <th scope="col">Model size</th>
                   <th scope="col">Data</th>
                   <th scope="col">Tokenizer</th>
@@ -241,8 +264,9 @@ export function RunsView() {
                         />
                       </td>
                       <td>{r.name}</td>
+                      <td>{typeOf(r)}</td>
                       <td>{sizeOf(r)}</td>
-                      <td>{dataName(r.settings.source)}</td>
+                      <td>{dataName(r)}</td>
                       <td>{tokenizerOf(r)}</td>
                       <td>{STATUS[r.status] ?? r.status}</td>
                       <td className="muted">{formatDate(r.created_at)}</td>

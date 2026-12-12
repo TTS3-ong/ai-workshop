@@ -65,3 +65,31 @@ test('with no runs the list says how to make one', async () => {
   await expect(w.getByText('No runs yet. Train a model in step 4 to see it here.')).toBeVisible({ timeout: 10_000 });
   await close();
 });
+
+test('a chat fine-tune shows its type and its conversation set', async () => {
+  const { workshop: w, close } = await openWorkshop();
+  const parent = await trainedRun(w, 'Base model', 0.001);
+  await w.evaluate(async (parent) => {
+    const aiw = (window as unknown as { aiw: { engineRequest: (m: string, p: string, b?: unknown) => Promise<{ status: number; data: any }> } }).aiw;
+    const r = await aiw.engineRequest('POST', `/runs/${parent}/finetune`, {
+      name: 'Chat model', dataset: 'chat-basics', train: { max_steps: 10, batch_size: 8, eval_every: 5, sample_every: 5, checkpoint_every: 10 },
+    });
+    if (r.status !== 200) throw new Error(JSON.stringify(r.data));
+  }, parent);
+
+  await w.getByRole('button', { name: /^Runs/ }).click();
+  const runs = w.getByRole('table', { name: 'Runs' });
+  await expect(runs.getByRole('columnheader', { name: 'Type' })).toBeVisible({ timeout: 10_000 });
+  const chatRow = runs.getByRole('row').filter({ hasText: 'Chat model' });
+  await expect(chatRow).toContainText('Chat fine-tune of Base model');
+  await expect(chatRow).toContainText('Chat basics');
+  await expect(runs.getByRole('row').filter({ has: w.getByRole('cell', { name: 'Base model', exact: true }) })).toContainText('Pretrained');
+
+  await w.getByRole('checkbox', { name: 'Select Base model' }).check();
+  await w.getByRole('checkbox', { name: 'Select Chat model' }).check();
+  await w.getByRole('button', { name: 'Compare selected' }).click();
+  const typeRow = w.getByRole('table', { name: 'Compared runs' }).getByRole('row').filter({ has: w.getByRole('rowheader', { name: 'Type' }) });
+  await expect(typeRow).toContainText('Pretrained', { timeout: 10_000 });
+  await expect(typeRow).toContainText('Chat fine-tune of Base model');
+  await close();
+});
