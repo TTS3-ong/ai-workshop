@@ -28,11 +28,24 @@ export interface Scale {
 
 /** One shared domain for every series: x from the smallest step, y from 0 at the bottom. */
 export function makeScale(series: { points: Point[] }[], width: number, height: number, pad: number): Scale & { xMin: number } {
-  const pts = series.flatMap((s) => s.points.filter(finite));
-  const xMin = pts.length ? Math.min(...pts.map((p) => p.x)) : 0;
-  const xMaxRaw = pts.length ? Math.max(...pts.map((p) => p.x)) : 1;
+  // Loops, not Math.min(...array): spreading a very long series overflows the call stack.
+  let xMin = Infinity;
+  let xMaxRaw = -Infinity;
+  let yMaxRaw = 0;
+  for (const s of series) {
+    for (const p of s.points) {
+      if (!finite(p)) continue;
+      if (p.x < xMin) xMin = p.x;
+      if (p.x > xMaxRaw) xMaxRaw = p.x;
+      if (p.y > yMaxRaw) yMaxRaw = p.y;
+    }
+  }
+  if (xMin === Infinity) {
+    xMin = 0;
+    xMaxRaw = 1;
+  }
   const xMax = xMaxRaw > xMin ? xMaxRaw : xMin + 1;
-  const yMax = pts.length ? Math.max(...pts.map((p) => p.y), 0) || 1 : 1;
+  const yMax = yMaxRaw || 1;
   const w = width - 2 * pad;
   const h = height - 2 * pad;
   return {

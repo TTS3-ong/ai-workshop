@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   formatDuration,
+  MAX_LOSS_POINTS,
   liveFromDetail,
   reduceLive,
   schedule,
@@ -74,6 +75,15 @@ describe('reduceLive', () => {
     const s = reduceLive(base, { type: 'error', message: 'Out of memory.', suggestion: 'Use a smaller model.' });
     expect(s.status).toBe('error');
     expect(s.error).toEqual({ message: 'Out of memory.', suggestion: 'Use a smaller model.' });
+  });
+
+  test('a very long run keeps a bounded loss series that spans the whole run', () => {
+    let s: Live = { ...base, maxSteps: 1_000_000 };
+    for (let i = 1; i <= 20_000; i++) s = reduceLive(s, { type: 'step', step: i * 10, loss: 1 });
+    expect(s.losses.length).toBeLessThanOrEqual(MAX_LOSS_POINTS);
+    expect(s.losses.length).toBeGreaterThan(MAX_LOSS_POINTS / 4);
+    expect(s.losses[0].step).toBe(10);
+    expect(s.losses.at(-1)!.step).toBe(200_000);
   });
 
   test('unknown events leave the state unchanged', () => {

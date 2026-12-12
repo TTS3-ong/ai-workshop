@@ -60,4 +60,12 @@ describe('downloadFile', () => {
     expect(existsSync(d)).toBe(false);
     expect(existsSync(d + '.part')).toBe(false);
   });
+
+  test('a write error (e.g. a full disk) rejects instead of crashing or hanging', async () => {
+    const url = await serve('ok');
+    const d = join(mkdtempSync(join(tmpdir(), 'aiw-dl-')), 'missing-folder', 'set.txt');
+    await expect(downloadFile(fetch, url, d, () => {}, new AbortController().signal)).rejects.toThrow();
+    expect(existsSync(d)).toBe(false);
+    expect(existsSync(d + '.part')).toBe(false);
+  }, 10_000);
 });

@@ -33,16 +33,25 @@ export function liveFromDetail(detail: RunDetail): Live {
   };
 }
 
+/** The live loss series is thinned to at most this many points, so a long run stays light to draw. */
+export const MAX_LOSS_POINTS = 2000;
+
+/** Keep every other point (and always the newest), halving a series that grew too long. */
+function thin<T>(points: T[]): T[] {
+  return points.filter((_, i) => i % 2 === 0 || i === points.length - 1);
+}
+
 /** Apply one event from the engine's training stream. */
 export function reduceLive(s: Live, e: { type: string; [k: string]: unknown }): Live {
   switch (e.type) {
     case 'step': {
       const step = Number(e.step);
+      const losses = [...s.losses, { step, loss: Number(e.loss) }];
       return {
         ...s,
         status: 'running',
         step,
-        losses: [...s.losses, { step, loss: Number(e.loss) }],
+        losses: losses.length > MAX_LOSS_POINTS ? thin(losses) : losses,
         tokensPerSec: typeof e.tokens_per_sec === 'number' ? e.tokens_per_sec : s.tokensPerSec,
         memoryBytes: typeof e.memory_bytes === 'number' ? e.memory_bytes : s.memoryBytes,
       };

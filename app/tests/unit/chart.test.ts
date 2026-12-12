@@ -42,4 +42,9 @@ describe('scaleSeries', () => {
     expect(paths[0]).toBe('');
     expect(paths[1]).not.toBe('');
   });
+
+  test('hundreds of thousands of points do not overflow the call stack', () => {
+    const points = Array.from({ length: 300_000 }, (_, i) => ({ x: i, y: 1 + (i % 7) }));
+    expect(() => scaleSeries([{ points }], 220, 120, 10)).not.toThrow();
+  });
 });
