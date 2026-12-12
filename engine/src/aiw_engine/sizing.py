@@ -49,21 +49,31 @@ def count_params(cfg: ModelConfig) -> int:
     return embeddings + cfg.n_layer * per_block + 2 * d  # + final LayerNorm
 
 
-def estimate_train_memory(cfg: ModelConfig, batch_size: int, device: str = "cpu") -> int:
-    """Rough bytes needed to train with AdamW, including a safety margin.
+def estimate_memory(
+    params: int, n_layer: int, n_embd: int, n_head: int, vocab_size: int, block_size: int, batch_size: int,
+    device: str = "cpu",
+) -> int:
+    """Rough bytes needed to train a model of this shape with AdamW, including a safety margin.
 
     On NVIDIA GPUs training runs in 16-bit (bf16/fp16) and attention uses flash
     kernels that never store the full token-by-token attention table. On CPU and
     Apple GPUs everything is 32-bit and that table is stored.
     """
-    params_bytes = count_params(cfg) * 16  # fp32 weights 4 + grads 4 + Adam state 8
-    tokens = batch_size * cfg.block_size
+    params_bytes = params * 16  # fp32 weights 4 + grads 4 + Adam state 8
+    tokens = batch_size * block_size
     if device == "cuda":
-        act_bytes = tokens * cfg.n_layer * 34 * cfg.n_embd  # ~34 bytes per value per layer in 16-bit
+        act_bytes = tokens * n_layer * 34 * n_embd  # ~34 bytes per value per layer in 16-bit
     else:
-        act_bytes = tokens * cfg.n_layer * (16 * cfg.n_embd + 2 * cfg.n_head * cfg.block_size) * 4
-    logits_bytes = batch_size * cfg.block_size * cfg.vocab_size * 4 * 2
+        act_bytes = tokens * n_layer * (16 * n_embd + 2 * n_head * block_size) * 4
+    logits_bytes = batch_size * block_size * vocab_size * 4 * 2
     return int((params_bytes + act_bytes + logits_bytes) * 1.2) + 300 * MB
+
+
+def estimate_train_memory(cfg: ModelConfig, batch_size: int, device: str = "cpu") -> int:
+    """Rough bytes needed to train this GPT with AdamW (see estimate_memory)."""
+    return estimate_memory(
+        count_params(cfg), cfg.n_layer, cfg.n_embd, cfg.n_head, cfg.vocab_size, cfg.block_size, batch_size, device
+    )
 
 
 @dataclass(frozen=True)
@@ -82,9 +92,8 @@ class Fit:
         }
 
 
-def assess(cfg: ModelConfig, hw: HardwareInfo, batch_size: int, memory_fraction: float = 1.0) -> Fit:
-    """memory_fraction: the share of memory the user lets the app use (settings)."""
-    needed = estimate_train_memory(cfg, batch_size, hw.device)
+def fit_for(needed: int, hw: HardwareInfo, memory_fraction: float = 1.0) -> Fit:
+    """Whether `needed` bytes fit. memory_fraction: the share of memory the user lets the app use."""
     available = int(available_memory(hw) * memory_fraction)
     if needed <= 0.8 * available:
         status = "fits"
@@ -94,3 +103,8 @@ def assess(cfg: ModelConfig, hw: HardwareInfo, batch_size: int, memory_fraction:
         status = "too_big"
     reason = f"needs ~{needed / GB:.1f} GB, you have {available / GB:.1f} GB"
     return Fit(status, needed, available, reason)
+
+
+def assess(cfg: ModelConfig, hw: HardwareInfo, batch_size: int, memory_fraction: float = 1.0) -> Fit:
+    """memory_fraction: the share of memory the user lets the app use (settings)."""
+    return fit_for(estimate_train_memory(cfg, batch_size, hw.device), hw, memory_fraction)

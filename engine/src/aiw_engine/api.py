@@ -34,8 +34,17 @@ from .chat import (
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig
+from .openmodels import (
+    OPEN_MODELS,
+    OpenModelMissing,
+    file_url,
+    is_downloaded,
+    load_open_model,
+    open_block_size,
+    open_tokenizer,
+)
 from .runs import Run, RunStore
-from .sizing import PRESETS, assess, count_params
+from .sizing import PRESETS, assess, count_params, estimate_memory, fit_for
 from .tokenizers import BPETokenizer, CharTokenizer, Tokenizer, load_tokenizer
 from .train import OOM_SUGGESTION, Trainer, TrainConfig, _is_oom, pretrain_trainer
 
@@ -144,7 +153,8 @@ class FinetuneBody(BaseModel):
 
 class ChatPreviewBody(BaseModel):
     source: str = Field(min_length=1)
-    run_id: str = Field(min_length=1)
+    run_id: str | None = None  # use this run's tokenizer and context ...
+    open_model: str | None = None  # ... or this open model's
 
 
 class MessageBody(BaseModel):
@@ -379,6 +389,10 @@ def create_app(
     async def _api_error(_: Request, exc: ApiError):
         return JSONResponse({"error": exc.message}, status_code=exc.status)
 
+    @app.exception_handler(OpenModelMissing)
+    async def _open_model_missing(_: Request, exc: OpenModelMissing):
+        return JSONResponse({"error": "Download this model first."}, status_code=400)
+
     @app.exception_handler(DataError)
     async def _data_error(_: Request, exc: DataError):
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -536,6 +550,9 @@ def create_app(
             params = None
         kind = s["settings"].get("kind", "pretrain")
         out = {**s, "kind": kind, "size_name": preset.name if preset else None, "params": params}
+        if kind == "open":
+            m = OPEN_MODELS.get(s["settings"].get("open_model") or "")
+            out["size_name"], out["params"] = (m.name, m.params) if m else (None, None)
         if kind == "chat":
             try:
                 out["parent_name"] = store.get(s["settings"]["parent"]).name
@@ -572,6 +589,11 @@ def create_app(
                     parent = store.get(s["parent"])
                 except KeyError:
                     raise ApiError(400, "The model this run starts from was deleted.") from None
+        elif kind == "open":
+            key = s["open_model"]
+            convs = load_conversations(s["dataset"], data_dir)
+            if not is_downloaded(data_dir, key):
+                raise OpenModelMissing(key)
         else:
             cfg = ModelConfig.from_dict(s["model"])
             text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
@@ -594,6 +616,14 @@ def create_app(
                         model.load_state_dict(parent.load_checkpoint()["model"])
                     trainer = Trainer(
                         run, tc, tok, model, examples, hw().device, ckpt_meta={"model_cfg": cfg.to_dict()},
+                        sample_prompt=chat_prompt([], "Hello! Who are you?"), sample_stop=END,
+                    )
+                elif kind == "open":
+                    model, _ = load_open_model(data_dir, key)
+                    examples = ChatExamples(convs, tok, model.block_size, tc.seed)
+                    trainer = Trainer(
+                        run, tc, tok, model, examples, hw().device,
+                        ckpt_meta={"open_model": key, "block_size": model.block_size},
                         sample_prompt=chat_prompt([], "Hello! Who are you?"), sample_stop=END,
                     )
                 else:
@@ -636,7 +666,10 @@ def create_app(
         if cached is None or cached[0] != sig or cached[1] != device:
             model_cache.clear()
             ckpt = run.load_checkpoint()
-            model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
+            if "open_model" in ckpt:
+                model, _ = load_open_model(data_dir, ckpt["open_model"], ckpt.get("block_size", 512))
+            else:
+                model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
             model.load_state_dict(ckpt["model"])
             del ckpt
             model.to(device).eval()
@@ -658,16 +691,75 @@ def create_app(
         if not run.checkpoint_path.exists():
             raise ApiError(400, "This run has no trained model yet. Train it first.")
 
+    def open_model(key: str):
+        if key not in OPEN_MODELS:
+            raise ApiError(400, f"Unknown open model '{key}'.")
+        return OPEN_MODELS[key]
+
+    def run_block_size(run: Run) -> int:
+        s = run.settings
+        if s.get("kind") == "open":
+            return open_block_size(data_dir, s["open_model"])
+        return ModelConfig.from_dict(s["model"]).block_size
+
+    def open_fit(m, batch_size: int):
+        needed = estimate_memory(m.params, m.n_layer, m.n_embd, m.n_head, m.vocab_size, 512, batch_size, hw().device)
+        return fit_for(needed, hw(), memory_fraction)
+
+    @app.get("/open-models")
+    def open_models(batch_size: int = Query(default=4, ge=1, le=4096)):
+        return [
+            {
+                "key": m.key, "name": m.name, "repo": m.repo, "params": m.params, "license": m.license,
+                "approx_bytes": m.approx_bytes, "blurb": m.blurb, "downloaded": is_downloaded(data_dir, m.key),
+                "fit": open_fit(m, batch_size).to_dict(),
+                "files": [{"name": f, "url": file_url(m, f)} for f in m.files],
+            }
+            for m in OPEN_MODELS.values()
+        ]
+
+    @app.post("/open-models/{key}/runs")
+    def create_open_run(key: str, body: FinetuneBody):
+        m = open_model(key)
+        tok = open_tokenizer(data_dir, key)  # "Download this model first." when files are missing
+        convs = load_conversations(body.dataset, data_dir)
+        ChatExamples(convs, tok, open_block_size(data_dir, key))  # surface data problems now
+        tc = finetune_train(body.train, len(convs), 3e-5, 4)
+        fit = open_fit(m, tc.batch_size)
+        if fit.status == "too_big":
+            raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
+        run = store.create(
+            body.name,
+            {
+                "kind": "open",
+                "open_model": key,
+                "dataset": body.dataset,
+                "train": tc.to_dict(),
+                "fit": fit.to_dict(),
+                "tokenizer": {"kind": "bpe", "vocab_size": tok.vocab_size},
+            },
+        )
+        tok.save(run.dir / "tokenizer.json")
+        return listed(run)
+
     @app.get("/chat-datasets")
     def chat_datasets():
         return list_chat_datasets(data_dir)
 
     @app.post("/chat-datasets/preview")
     def chat_dataset_preview(body: ChatPreviewBody):
-        run = get_run(body.run_id)
         convs = load_conversations(body.source, data_dir)
-        tok = load_tokenizer(run.dir / "tokenizer.json")
-        examples = ChatExamples(convs, tok, ModelConfig.from_dict(run.settings["model"]).block_size)
+        if body.open_model is not None:
+            open_model(body.open_model)
+            tok = open_tokenizer(data_dir, body.open_model)
+            block_size = open_block_size(data_dir, body.open_model)
+        elif body.run_id is not None:
+            run = get_run(body.run_id)
+            tok = load_tokenizer(run.dir / "tokenizer.json")
+            block_size = run_block_size(run)
+        else:
+            raise ApiError(400, "Choose a model to preview the conversations with.")
+        examples = ChatExamples(convs, tok, block_size)
         shown = [
             [{"text": drop_unknown(text, tok)[0], "trained": trained_} for text, trained_ in render(c)]
             for c in convs[:3]
@@ -680,6 +772,8 @@ def create_app(
         parent = get_run(run_id)
         trained(parent)
         ps = parent.settings
+        if ps.get("kind") == "open":
+            raise ApiError(400, "Fine-tune open models in the open-model track.")
         tok = load_tokenizer(parent.dir / "tokenizer.json")
         cfg = ModelConfig.from_dict(ps["model"])
         convs = load_conversations(body.dataset, data_dir)

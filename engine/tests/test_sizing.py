@@ -66,3 +66,33 @@ def test_memory_fraction_reduces_available():
     full = assess(p.model_config(65), hw(8), p.batch_size)
     half = assess(p.model_config(65), hw(8), p.batch_size, 0.5)
     assert half.available_bytes == full.available_bytes // 2 and "4.0 GB" in half.reason
+
+
+OLD_ESTIMATES = {
+    ("tiny", 65, "cpu"): 574427136, ("tiny", 65, "cuda"): 418399027, ("tiny", 4096, "cpu"): 742839091,
+    ("tiny", 4096, "cuda"): 586810982, ("small", 65, "cpu"): 2471472230, ("small", 65, "cuda"): 1152153907,
+    ("small", 4096, "cpu"): 2814487756, ("small", 4096, "cuda"): 1495169433, ("medium", 65, "cpu"): 9325178880,
+    ("medium", 65, "cuda"): 3411210240, ("medium", 4096, "cpu"): 9691722547, ("medium", 4096, "cuda"): 3777753907,
+    ("large", 65, "cpu"): 25705989734, ("large", 65, "cuda"): 6620228812, ("large", 4096, "cpu"): 26082439987,
+    ("large", 4096, "cuda"): 6996679065, ("xl", 65, "cpu"): 29335742054, ("xl", 65, "cuda"): 10249981132,
+    ("xl", 4096, "cpu"): 29573500108, ("xl", 4096, "cuda"): 10487739187,
+}
+
+
+def test_estimate_memory_matches_the_old_formula():
+    from aiw_engine.sizing import estimate_memory, estimate_train_memory
+
+    for (key, vocab, device), old in OLD_ESTIMATES.items():
+        p = PRESETS[key]
+        cfg = p.model_config(vocab)
+        assert estimate_train_memory(cfg, p.batch_size, device) == old
+        assert estimate_memory(count_params(cfg), cfg.n_layer, cfg.n_embd, cfg.n_head, cfg.vocab_size,
+                               cfg.block_size, p.batch_size, device) == old
+
+
+def test_fit_for_uses_the_same_thresholds():
+    from aiw_engine.sizing import fit_for
+
+    hw = HardwareInfo("cpu", None, None, 16 * GB, 8, 100 * GB)
+    assert fit_for(1 * GB, hw).status == "fits"
+    assert fit_for(100 * GB, hw).status == "too_big" and "you have" in fit_for(100 * GB, hw).reason

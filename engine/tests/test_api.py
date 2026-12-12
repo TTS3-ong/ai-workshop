@@ -534,3 +534,76 @@ def test_finish_right_after_pause_waits_for_the_trainer_to_exit(client):
     manager.thread.start()
     r = client.post(f"/runs/{parent}/finish")
     assert r.status_code == 200
+
+
+# --- open models (plan 4) -----------------------------------------------------------
+@pytest.fixture(scope="session")
+def tiny_model_files(tmp_path_factory):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import tiny_open_model
+
+    folder = tmp_path_factory.mktemp("tiny-open-model")
+    tiny_open_model.main(str(folder))
+    return folder
+
+
+@pytest.fixture
+def open_client(tmp_path, tiny_model_files):
+    import shutil
+
+    shutil.copytree(tiny_model_files, tmp_path / "models" / "smollm2-135m")
+    with TestClient(create_app(tmp_path), base_url=BASE) as c:
+        yield c
+
+
+def test_open_models_list_and_fit(open_client, monkeypatch):
+    import aiw_engine.api as api
+    from aiw_engine.hardware import HardwareInfo
+
+    models = open_client.get("/open-models?batch_size=4").json()
+    assert [m["key"] for m in models] == ["smollm2-135m", "smollm2-360m", "qwen2.5-0.5b"]
+    assert [m["downloaded"] for m in models] == [True, False, False]
+    assert [f["name"] for f in models[0]["files"]] == ["config.json", "model.safetensors", "tokenizer.json"]
+    assert models[0]["files"][0]["url"].startswith("https://huggingface.co/HuggingFaceTB/SmolLM2-135M/")
+    tiny_machine = HardwareInfo("cpu", None, None, 1024**3, 2, 1024**3)
+    monkeypatch.setattr(api, "probe", lambda data_dir: tiny_machine)
+    with TestClient(create_app(Path(open_client.app.state.data_dir)), base_url=BASE) as c:
+        qwen = c.get("/open-models").json()[2]
+    assert qwen["fit"]["status"] == "too_big" and "GB" in qwen["fit"]["reason"]
+
+
+def test_open_model_run_trains_and_chats(open_client):
+    body = {"name": "open", "dataset": "chat-basics", "train": {"max_steps": 10, "batch_size": 2, **FAST}}
+    r = open_client.post("/open-models/smollm2-135m/runs", json=body)
+    assert r.status_code == 200, r.text
+    run = r.json()
+    assert run["kind"] == "open" and run["settings"]["open_model"] == "smollm2-135m"
+    assert run["size_name"] == "SmolLM2 135M" and run["params"] == 134_515_008
+    rid = run["id"]
+    assert open_client.post(f"/runs/{rid}/start").status_code == 200
+    wait_status(open_client, rid, "finished", timeout=120)
+    d = open_client.get(f"/runs/{rid}").json()
+    assert d["samples"][0]["text"].startswith("User: Hello! Who are you?\nAssistant: ")
+    msg = {"messages": [{"role": "user", "content": "Hello!"}], "max_new_tokens": 10}
+    assert open_client.post(f"/runs/{rid}/chat", json=msg).status_code == 200
+    assert open_client.post(f"/runs/{rid}/generate", json=GEN).status_code == 200
+    preview = open_client.post("/chat-datasets/preview", json={"source": "chat-basics", "open_model": "smollm2-135m"})
+    assert preview.status_code == 200 and preview.json()["dropped_chars"] == 0
+
+
+def test_open_model_run_refusals(open_client, monkeypatch):
+    import aiw_engine.api as api
+    from aiw_engine.hardware import HardwareInfo
+
+    body = {"name": "open", "dataset": "chat-basics"}
+    r = open_client.post("/open-models/qwen2.5-0.5b/runs", json=body)
+    assert r.status_code == 400 and r.json()["error"] == "Download this model first."
+    r = open_client.post("/open-models/nope/runs", json=body)
+    assert r.status_code == 400 and r.json()["error"] == "Unknown open model 'nope'."
+    tiny_machine = HardwareInfo("cpu", None, None, 1024**3, 2, 1024**3)
+    monkeypatch.setattr(api, "probe", lambda data_dir: tiny_machine)
+    with TestClient(create_app(Path(open_client.app.state.data_dir)), base_url=BASE) as c:
+        r = c.post("/open-models/smollm2-135m/runs", json=body)
+    assert r.status_code == 400 and r.json()["error"].startswith("This model is too big for this machine: needs ~")
