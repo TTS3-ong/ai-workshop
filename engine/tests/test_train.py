@@ -8,7 +8,7 @@ from aiw_engine.data import load_text, prepare
 from aiw_engine.model import ModelConfig
 from aiw_engine.runs import Run, RunStore
 from aiw_engine.tokenizers import CharTokenizer
-from aiw_engine.train import Trainer, TrainConfig
+from aiw_engine.train import Trainer, TrainConfig, pretrain_trainer
 
 
 @dataclass
@@ -30,7 +30,7 @@ def setup(tmp_path):
 
 
 def make_trainer(s: Setup, tc: TrainConfig) -> Trainer:
-    return Trainer(s.run, s.cfg, tc, s.tok, s.train, s.val, "cpu")
+    return pretrain_trainer(s.run, s.cfg, tc, s.tok, s.train, s.val, "cpu")
 
 
 def test_loss_goes_down_and_events_emitted(setup):
@@ -156,3 +156,49 @@ def test_crash_then_resume_has_no_duplicate_metrics(setup):
     make_trainer(setup, cfg).run_loop(lambda e: None, lambda: False)
     assert [m["step"] for m in setup.run.metrics()] == [0, 10, 20, 30, 40]
     assert [s["step"] for s in setup.run.samples()] == [10, 20, 30, 40]
+
+
+class FixedBatches:
+    def __init__(self, vocab, block):
+        g = torch.Generator().manual_seed(0)
+        self.x = torch.randint(vocab, (4, block), generator=g)
+        self.y = torch.randint(vocab, (4, block), generator=g)
+
+    def get(self, split, batch_size, device):
+        return self.x[:batch_size].to(device), self.y[:batch_size].to(device)
+
+
+def test_trainer_runs_with_a_custom_batch_source(setup):
+    from aiw_engine.model import GPT
+
+    model = GPT(setup.cfg)
+    cfg = TrainConfig(max_steps=5, batch_size=4, eval_every=1000, sample_every=1000, checkpoint_every=1000,
+                      warmup_steps=1)
+    events = []
+    Trainer(setup.run, cfg, setup.tok, model, FixedBatches(setup.tok.vocab_size, 32), "cpu",
+            ckpt_meta={"marker": "yes", "model_cfg": setup.cfg.to_dict()}).run_loop(events.append, lambda: False)
+    assert events[-1] == {"type": "finished", "step": 5}
+    ckpt = setup.run.load_checkpoint()
+    assert ckpt["marker"] == "yes" and ckpt["model_cfg"] == setup.cfg.to_dict() and ckpt["step"] == 5
+
+
+class EndWriter(torch.nn.Module):
+    """Always writes "a", then a blank line, then "a" again."""
+
+    block_size = 64
+
+    def __init__(self, tok):
+        super().__init__()
+        self.tok = tok
+        self.w = torch.nn.Parameter(torch.zeros(1))
+
+    def generate(self, idx, n, temperature=1.0, top_k=None):
+        new = self.tok.encode(("a\n\na" * n)[:n])
+        return torch.cat([idx, torch.tensor([new], dtype=torch.long)], dim=1)
+
+
+def test_sample_is_cut_at_the_stop_text(setup):
+    cfg = TrainConfig(max_steps=1, batch_size=1, sample_tokens=10)
+    t = Trainer(setup.run, cfg, setup.tok, EndWriter(setup.tok), FixedBatches(setup.tok.vocab_size, 8), "cpu",
+                ckpt_meta={}, sample_prompt="Hi:", sample_stop="\n\n")
+    assert t._sample() == "Hi:a"

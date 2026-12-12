@@ -87,6 +87,17 @@ class Block(nn.Module):
         return x
 
 
+def sample_next(logits: torch.Tensor, temperature: float, top_k: int | None) -> torch.Tensor:
+    """Pick the next token id for each row of last-position logits (B, vocab) -> (B, 1)."""
+    logits = logits / max(temperature, 1e-6)  # temperature: >1 wilder, <1 safer
+    if top_k is not None:
+        k = min(top_k, logits.size(-1))
+        cutoff = torch.topk(logits, k).values[:, [-1]]
+        logits = logits.masked_fill(logits < cutoff, float("-inf"))  # keep only top-k
+    probs = F.softmax(logits, dim=-1)
+    return torch.multinomial(probs, num_samples=1)
+
+
 class GPT(nn.Module):
     def __init__(self, cfg: ModelConfig):
         super().__init__()
@@ -108,6 +119,10 @@ class GPT(nn.Module):
         if isinstance(module, nn.Linear) and module.bias is not None:
             nn.init.zeros_(module.bias)
 
+    @property
+    def block_size(self) -> int:
+        return self.cfg.block_size
+
     def num_params(self) -> int:
         """Number of learnable numbers in the model (shared weights counted once)."""
         return sum(p.numel() for p in self.parameters())
@@ -124,7 +139,7 @@ class GPT(nn.Module):
         loss = None
         if targets is not None:
             # How surprised was the model by the real next tokens? Lower is better.
-            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1), ignore_index=-100)
         return logits, loss
 
     @torch.no_grad()
@@ -139,12 +154,6 @@ class GPT(nn.Module):
         for _ in range(max_new_tokens):
             context = idx[:, -self.cfg.block_size :]  # the model only sees block_size tokens
             logits, _ = self(context)
-            logits = logits[:, -1, :] / max(temperature, 1e-6)  # temperature: >1 wilder, <1 safer
-            if top_k is not None:
-                k = min(top_k, logits.size(-1))
-                cutoff = torch.topk(logits, k).values[:, [-1]]
-                logits = logits.masked_fill(logits < cutoff, float("-inf"))  # keep only top-k
-            probs = F.softmax(logits, dim=-1)
-            next_id = torch.multinomial(probs, num_samples=1)
+            next_id = sample_next(logits[:, -1, :], temperature, top_k)
             idx = torch.cat((idx, next_id), dim=1)
         return idx

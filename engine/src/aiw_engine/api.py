@@ -26,7 +26,7 @@ from .model import GPT, ModelConfig
 from .runs import Run, RunStore
 from .sizing import PRESETS, assess, count_params
 from .tokenizers import BPETokenizer, CharTokenizer, Tokenizer, load_tokenizer
-from .train import OOM_SUGGESTION, Trainer, TrainConfig, _is_oom
+from .train import OOM_SUGGESTION, Trainer, TrainConfig, _is_oom, pretrain_trainer
 
 DEFAULT_BPE_VOCAB = 4096
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
@@ -522,7 +522,7 @@ def create_app(
             model_cache.clear()  # give the memory of the chat model back to training
             _free_gpu_cache()
             try:
-                trainer = Trainer(run, cfg, TrainConfig.from_dict(s["train"]), tok, train_ids, val_ids, hw().device)
+                trainer = pretrain_trainer(run, cfg, TrainConfig.from_dict(s["train"]), tok, train_ids, val_ids, hw().device)
             except Exception as exc:
                 if _is_oom(exc):
                     _free_gpu_cache()

@@ -10,7 +10,7 @@ import contextlib
 import math
 import time
 from dataclasses import asdict, dataclass
-from typing import Callable
+from typing import Callable, Protocol
 
 import numpy as np
 import torch
@@ -71,28 +71,49 @@ def amp_dtype(device: str) -> torch.dtype | None:
     return torch.float16
 
 
+class Batches(Protocol):
+    """Where training examples come from: (inputs, targets) for a split."""
+
+    def get(self, split: str, batch_size: int, device: str) -> tuple[torch.Tensor, torch.Tensor]: ...
+
+
+class TokenStream:
+    """Pretraining batches: random windows from one long run of token ids."""
+
+    def __init__(self, train_ids: np.ndarray, val_ids: np.ndarray, block_size: int):
+        self.ids = {"train": train_ids, "val": val_ids}
+        self.block_size = block_size
+
+    def get(self, split: str, batch_size: int, device: str) -> tuple[torch.Tensor, torch.Tensor]:
+        return get_batch(self.ids[split], self.block_size, batch_size, device)
+
+
 class Trainer:
+    """Trains any model with forward(idx, targets) -> (logits, loss), generate(...) and block_size."""
+
     def __init__(
         self,
         run: Run,
-        model_cfg: ModelConfig,
         train_cfg: TrainConfig,
         tok: Tokenizer,
-        train_ids: np.ndarray,
-        val_ids: np.ndarray,
+        model: torch.nn.Module,
+        batches: Batches,
         device: str,
+        *,
+        ckpt_meta: dict,
+        sample_prompt: str = "\n",
+        sample_stop: str | None = None,
     ):
         self.run = run
-        self.model_cfg = model_cfg
         self.cfg = train_cfg
         self.tok = tok
-        self.train_ids = train_ids
-        self.val_ids = val_ids
+        self.batches = batches
         self.device = device
+        self.ckpt_meta = ckpt_meta
+        self.sample_prompt = sample_prompt
+        self.sample_stop = sample_stop
 
-        torch.manual_seed(train_cfg.seed)
-        np.random.seed(train_cfg.seed)
-        self.model = GPT(model_cfg).to(device)
+        self.model = model.to(device)
         self.optimizer = torch.optim.AdamW(
             self.model.parameters(), lr=train_cfg.learning_rate, betas=(0.9, 0.95), weight_decay=0.1
         )
@@ -129,10 +150,10 @@ class Trainer:
     def _estimate_loss(self) -> tuple[float, float]:
         self.model.eval()
         out = []
-        for ids in (self.train_ids, self.val_ids):
+        for split in ("train", "val"):
             losses = []
             for _ in range(self.cfg.eval_batches):
-                x, y = get_batch(ids, self.model_cfg.block_size, self.cfg.batch_size, self.device)
+                x, y = self.batches.get(split, self.cfg.batch_size, self.device)
                 with self._autocast():
                     _, loss = self.model(x, y)
                 losses.append(loss.item())
@@ -142,11 +163,19 @@ class Trainer:
 
     def _sample(self) -> str:
         self.model.eval()
-        start = self.tok.encode("\n")[:1] or [0]
+        if self.sample_prompt == "\n":
+            start = self.tok.encode("\n")[:1] or [0]  # pretraining: start from a new line, show only new text
+            prefix = ""
+        else:
+            start = self.tok.encode(self.sample_prompt)[-self.model.block_size:] or [0]
+            prefix = self.sample_prompt
         idx = torch.tensor([start], dtype=torch.long, device=self.device)
         out = self.model.generate(idx, self.cfg.sample_tokens, temperature=0.8, top_k=40)
         self.model.train()
-        return self.tok.decode(out[0, 1:].tolist())
+        new = self.tok.decode(out[0, len(start):].tolist())
+        if self.sample_stop is not None and self.sample_stop in new:
+            new = new[: new.index(self.sample_stop)]
+        return prefix + new
 
     def _checkpoint(self) -> None:
         self.run.save_checkpoint(
@@ -154,8 +183,8 @@ class Trainer:
                 "model": self.model.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
                 "step": self.step,
-                "model_cfg": self.model_cfg.to_dict(),
                 "train_cfg": self.cfg.to_dict(),
+                **self.ckpt_meta,
             }
         )
 
@@ -192,7 +221,7 @@ class Trainer:
                 lr = self.lr_at(self.step)
                 for group in self.optimizer.param_groups:
                     group["lr"] = lr
-                x, y = get_batch(self.train_ids, self.model_cfg.block_size, self.cfg.batch_size, self.device)
+                x, y = self.batches.get("train", self.cfg.batch_size, self.device)
                 with self._autocast():
                     _, loss = self.model(x, y)
                 if not torch.isfinite(loss).item():
@@ -269,3 +298,21 @@ class Trainer:
         with contextlib.suppress(Exception):
             self.run.set_status("error")
         emit(event)
+
+
+def pretrain_trainer(
+    run: Run,
+    model_cfg: ModelConfig,
+    train_cfg: TrainConfig,
+    tok: Tokenizer,
+    train_ids: np.ndarray,
+    val_ids: np.ndarray,
+    device: str,
+) -> Trainer:
+    """A Trainer for pretraining a fresh GPT on one long text."""
+    torch.manual_seed(train_cfg.seed)
+    np.random.seed(train_cfg.seed)
+    return Trainer(
+        run, train_cfg, tok, GPT(model_cfg), TokenStream(train_ids, val_ids, model_cfg.block_size), device,
+        ckpt_meta={"model_cfg": model_cfg.to_dict()},
+    )

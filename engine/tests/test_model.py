@@ -41,3 +41,26 @@ def test_overfits_tiny_batch():
 
 def test_config_roundtrip():
     assert ModelConfig.from_dict(CFG.to_dict()) == CFG
+
+
+def test_sample_next_respects_top_k():
+    from aiw_engine.model import sample_next
+
+    logits = torch.tensor([[0.0, 5.0, 1.0]])
+    for _ in range(20):
+        assert sample_next(logits, 1.0, 1).tolist() == [[1]]
+
+
+def test_gpt_loss_ignores_minus_100():
+    import torch.nn.functional as F
+
+    torch.manual_seed(0)
+    cfg = ModelConfig(vocab_size=10, n_layer=1, n_head=1, n_embd=8, block_size=6)
+    model = GPT(cfg)
+    x = torch.randint(10, (1, 6))
+    targets = torch.full((1, 6), -100)
+    targets[0, 3] = 7
+    logits, loss = model(x, targets)
+    expected = F.cross_entropy(logits[0, 3:4], torch.tensor([7]))
+    assert torch.allclose(loss, expected)
+    assert model.block_size == 6
