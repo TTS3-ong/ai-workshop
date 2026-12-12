@@ -41,11 +41,23 @@ function defaultBot(runs: RunRow[], preferred: string | null): string {
   return (runs.find((r) => r.kind === 'chat' || r.kind === 'open') ?? runs[0])?.id ?? '';
 }
 
-function BotSelect({ label, runs, value, onChange }: { label: string; runs: RunRow[]; value: string; onChange: (id: string) => void }) {
+function BotSelect({
+  label,
+  runs,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  runs: RunRow[];
+  value: string;
+  disabled: boolean;
+  onChange: (id: string) => void;
+}) {
   return (
     <label className="field">
       <span>{label}</span>
-      <select className="wide" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="wide" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         {runs.map((r) => (
           <option key={r.id} value={r.id}>
             {r.name} — {botType(r)}
@@ -165,13 +177,14 @@ export function ChatStep() {
               label="Bot"
               runs={runs}
               value={first}
+              disabled={waiting}
               onChange={(id) => {
                 setFirst(id);
                 setColumn(0, () => emptyColumn);
               }}
             />
             <label className="check">
-              <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+              <input type="checkbox" checked={compare} disabled={waiting} onChange={(e) => setCompare(e.target.checked)} />
               <span>Compare with another bot</span>
             </label>
             {compare && (
@@ -179,6 +192,7 @@ export function ChatStep() {
                 label="Second bot"
                 runs={runs}
                 value={second}
+                disabled={waiting}
                 onChange={(id) => {
                   setSecond(id);
                   setColumn(1, () => emptyColumn);

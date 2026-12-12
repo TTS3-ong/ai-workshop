@@ -43,11 +43,25 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
   await expect(bot).toHaveValue(ids.chat);
   await expect(bot.locator('option:checked')).toHaveText('Chatty Tiny — chat fine-tuned');
 
+  // While a bot is answering, switching bots or starting over would mix its late reply into another conversation.
+  await w.evaluate(() => {
+    const flags = window as unknown as { switchable: boolean };
+    flags.switchable = false;
+    new MutationObserver(() => {
+      if (!document.querySelector('li.thinking')) return;
+      const bot = document.querySelector<HTMLSelectElement>('select[aria-label="Bot"]');
+      const box = [...document.querySelectorAll('label')].find((l) => l.textContent === 'Compare with another bot')?.querySelector('input');
+      const restart = [...document.querySelectorAll('button')].find((b) => b.textContent === 'New conversation');
+      if (!bot?.disabled || !box?.disabled || !restart?.disabled) flags.switchable = true;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
   await w.getByLabel('Message').fill('Hello');
   await w.getByLabel('Message').press('Enter');
   const first = w.getByRole('list', { name: 'Conversation' });
   await expect(first.locator('li.user')).toHaveText('Hello');
   await expect(replies(first)).toHaveCount(1, { timeout: 60_000 });
+  expect(await w.evaluate(() => (window as unknown as { switchable: boolean }).switchable)).toBe(false);
+  await expect(w.getByLabel('Bot', { exact: true })).toBeEnabled();
 
   await w.getByLabel('Compare with another bot').check();
   await w.getByLabel('Second bot').selectOption(ids.base);
