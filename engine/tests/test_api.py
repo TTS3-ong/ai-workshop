@@ -642,3 +642,19 @@ def test_chat_models_load_one_at_a_time(client, monkeypatch):
     for t in threads:
         t.join()
     assert codes == [200, 200] and most[0] == 1
+
+
+def test_open_models_are_judged_at_the_largest_batch_that_fits(open_client, monkeypatch):
+    """A 10 GB laptop without a GPU can't fine-tune SmolLM2 135M at batch 4, but can at batch 1."""
+    import aiw_engine.api as api
+    from aiw_engine.hardware import HardwareInfo
+
+    laptop = HardwareInfo("cpu", None, None, 10 * 1024**3, 4, 100 * 1024**3)
+    monkeypatch.setattr(api, "probe", lambda data_dir: laptop)
+    with TestClient(create_app(Path(open_client.app.state.data_dir)), base_url=BASE) as c:
+        smol, _, qwen = c.get("/open-models").json()
+        assert smol["fit"]["status"] != "too_big" and smol["batch_size"] == 1
+        assert qwen["fit"]["status"] == "too_big"
+        r = c.post("/open-models/smollm2-135m/runs", json={"name": "open", "dataset": "chat-basics"})
+        assert r.status_code == 200, r.text
+        assert r.json()["settings"]["train"]["batch_size"] == 1

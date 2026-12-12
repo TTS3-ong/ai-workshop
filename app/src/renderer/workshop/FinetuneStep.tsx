@@ -352,6 +352,8 @@ type OpenModel = {
   approx_bytes: number;
   blurb: string;
   downloaded: boolean;
+  /** The largest batch size (up to 4) at which the model fits this machine; the fit is judged at it. */
+  batch_size: number;
   fit: PresetSummary['fit'];
 };
 type ModelDownload = { received: number; total: number | null } | { error: string };
@@ -364,7 +366,7 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
   const [chosen, setChosen] = useState<OpenModel | null>(null);
 
   const load = async () => {
-    const r = await window.aiw.engineRequest<OpenModel[]>('GET', '/open-models?batch_size=4');
+    const r = await window.aiw.engineRequest<OpenModel[]>('GET', '/open-models');
     if (r.status === 200 && Array.isArray(r.data)) setModels(r.data);
     else setError(errorOf(r, 'The open models could not be listed.'));
   };
@@ -401,7 +403,7 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
           target={{ open_model: chosen.key }}
           defaultName={`${chosen.name} (chat)`}
           defaultLr="3e-5"
-          defaultBatch={4}
+          defaultBatch={chosen.batch_size}
           create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/open-models/${chosen.key}/runs`, body)}
           onStarted={onStarted}
         />

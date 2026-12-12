@@ -11,6 +11,8 @@ test.setTimeout(300_000);
 
 // The test machine pretends to have 64 GB, so SmolLM2 135M's card is usable.
 const ENV = { AIW_TEST_RAM_BYTES: String(64 * 1024 ** 3) };
+// A 10 GB machine: SmolLM2 135M doesn't fit at batch 4, but does at batch 1.
+const LAPTOP = { AIW_TEST_RAM_BYTES: String(10 * 1024 ** 3) };
 
 /** A tiny random model laid out like the real download URLs: <dir>/HuggingFaceTB/SmolLM2-135M/resolve/main/<file>. */
 function tinyModelFolder(): string {
@@ -41,15 +43,16 @@ async function openTrack(w: import('@playwright/test').Page) {
   await w.getByRole('radio', { name: 'An open model' }).click();
 }
 
-test('download an open model and fine-tune it', async () => {
+test('download an open model and fine-tune it at the batch size that fits', async () => {
   const s = await serve(tinyModelFolder(), false);
-  const { app, workshop: w, close } = await openWorkshop(ENV);
+  const { app, workshop: w, close } = await openWorkshop(LAPTOP);
   await app.evaluate((_e, url) => ((globalThis as any).__aiwTest.openModelBaseUrl = url), s.base);
   await openTrack(w);
   const card = w.getByRole('article', { name: 'SmolLM2 135M' });
   await card.getByRole('button', { name: 'Download (~270 MB)' }).click({ timeout: 30_000 });
   await card.getByRole('button', { name: 'Use SmolLM2 135M' }).click({ timeout: 60_000 });
   await expect(w.getByLabel('Name')).toHaveValue('SmolLM2 135M (chat)');
+  await expect(w.getByLabel('Batch size')).toHaveValue('1');
   await expect(w.getByRole('region', { name: 'Conversation preview' }).locator('mark').first()).toBeVisible({ timeout: 30_000 });
   await w.getByLabel('Fine-tuning steps').fill('20');
   await w.getByRole('button', { name: 'Start fine-tuning' }).click();

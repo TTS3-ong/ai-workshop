@@ -711,17 +711,26 @@ def create_app(
         needed = estimate_memory(m.params, m.n_layer, m.n_embd, m.n_head, m.vocab_size, 512, batch_size, hw().device)
         return fit_for(needed, hw(), memory_fraction)
 
+    def open_batch(m) -> tuple[int, object]:
+        """The largest batch size up to 4 at which the model fits, and its fit (batch 1's if none fits)."""
+        for batch in (4, 2, 1):
+            fit = open_fit(m, batch)
+            if fit.status != "too_big":
+                return batch, fit
+        return 1, fit
+
     @app.get("/open-models")
-    def open_models(batch_size: int = Query(default=4, ge=1, le=4096)):
-        return [
-            {
+    def open_models(batch_size: int | None = Query(default=None, ge=1, le=4096)):
+        out = []
+        for m in OPEN_MODELS.values():
+            batch, fit = (batch_size, open_fit(m, batch_size)) if batch_size else open_batch(m)
+            out.append({
                 "key": m.key, "name": m.name, "repo": m.repo, "params": m.params, "license": m.license,
                 "approx_bytes": m.approx_bytes, "blurb": m.blurb, "downloaded": is_downloaded(data_dir, m.key),
-                "fit": open_fit(m, batch_size).to_dict(),
+                "batch_size": batch, "fit": fit.to_dict(),
                 "files": [{"name": f, "url": file_url(m, f)} for f in m.files],
-            }
-            for m in OPEN_MODELS.values()
-        ]
+            })
+        return out
 
     @app.post("/open-models/{key}/runs")
     def create_open_run(key: str, body: FinetuneBody):
@@ -729,7 +738,7 @@ def create_app(
         tok = open_tokenizer(data_dir, key)  # "Download this model first." when files are missing
         convs = load_conversations(body.dataset, data_dir)
         ChatExamples(convs, tok, open_block_size(data_dir, key))  # surface data problems now
-        tc = finetune_train(body.train, len(convs), 3e-5, 4)
+        tc = finetune_train(body.train, len(convs), 3e-5, open_batch(m)[0])
         fit = open_fit(m, tc.batch_size)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
