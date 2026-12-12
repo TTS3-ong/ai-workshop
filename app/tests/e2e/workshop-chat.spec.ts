@@ -1,0 +1,63 @@
+import { expect, test, type Page } from '@playwright/test';
+import { openWorkshop } from './launch';
+
+test.setTimeout(300_000);
+
+type Aiw = { engineRequest: (m: string, p: string, b?: unknown) => Promise<{ status: number; data: any }> };
+
+/** A Tiny pretraining run and a chat fine-tune of it, both trained 30 steps through the engine. */
+async function twoBots(w: Page): Promise<{ base: string; chat: string }> {
+  return w.evaluate(async () => {
+    const aiw = (window as unknown as { aiw: Aiw }).aiw;
+    const every = { eval_every: 10, sample_every: 10, checkpoint_every: 10 };
+    const finished = async (id: string) => {
+      await aiw.engineRequest('POST', `/runs/${id}/start`);
+      for (;;) {
+        if ((await aiw.engineRequest('GET', `/runs/${id}`)).data.status === 'finished') return;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    };
+    const base = await aiw.engineRequest('POST', '/runs', {
+      name: 'Plain Tiny', source: 'shakespeare', tokenizer: { kind: 'char' }, preset: 'tiny',
+      train: { max_steps: 30, batch_size: 8, ...every },
+    });
+    await finished(base.data.id);
+    const chat = await aiw.engineRequest('POST', `/runs/${base.data.id}/finetune`, {
+      name: 'Chatty Tiny', dataset: 'chat-basics', train: { max_steps: 30, batch_size: 8, ...every },
+    });
+    await finished(chat.data.id);
+    return { base: base.data.id as string, chat: chat.data.id as string };
+  });
+}
+
+const replies = (conv: ReturnType<Page['getByRole']>) => conv.locator('li.bot');
+
+test('chat with a fine-tuned bot, then compare it with the model it came from', async () => {
+  const { workshop: w, close } = await openWorkshop();
+  const ids = await twoBots(w);
+  await w.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
+  await w.getByRole('heading', { level: 2, name: 'Chat' }).waitFor();
+  const bot = w.getByLabel('Bot', { exact: true });
+  await expect(bot).toHaveValue(ids.chat);
+  await expect(bot.locator('option:checked')).toHaveText('Chatty Tiny — chat fine-tuned');
+
+  await w.getByLabel('Message').fill('Hello');
+  await w.getByLabel('Message').press('Enter');
+  const first = w.getByRole('list', { name: 'Conversation' });
+  await expect(first.locator('li.user')).toHaveText('Hello');
+  await expect(replies(first)).toHaveCount(1, { timeout: 60_000 });
+
+  await w.getByLabel('Compare with another bot').check();
+  await w.getByLabel('Second bot').selectOption(ids.base);
+  await w.getByLabel('Message').fill('Who are you?');
+  await w.getByRole('button', { name: 'Send' }).click();
+  const convs = w.getByRole('list', { name: 'Conversation' });
+  await expect(convs).toHaveCount(2);
+  await expect(replies(convs.nth(0))).toHaveCount(2, { timeout: 60_000 });
+  await expect(replies(convs.nth(1))).toHaveCount(1, { timeout: 60_000 });
+
+  await w.getByRole('button', { name: 'New conversation' }).click();
+  await expect(convs.nth(0).locator('li')).toHaveCount(0);
+  await expect(convs.nth(1).locator('li')).toHaveCount(0);
+  await close();
+});
