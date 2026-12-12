@@ -45,7 +45,7 @@ function BotSelect({ label, runs, value, onChange }: { label: string; runs: RunR
   return (
     <label className="field">
       <span>{label}</span>
-      <select className="wide" value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="wide" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
         {runs.map((r) => (
           <option key={r.id} value={r.id}>
             {r.name} — {botType(r)}
