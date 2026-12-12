@@ -1,0 +1,127 @@
+import json
+
+import pytest
+import torch
+
+from aiw_engine.chat import (
+    END,
+    ChatExamples,
+    chat_prompt,
+    cut_reply,
+    fit_prompt,
+    load_conversations,
+    normalize,
+    render,
+)
+from aiw_engine.data import DataError, load_text
+from aiw_engine.tokenizers import CharTokenizer
+
+
+def test_render_marks_only_assistant_text_as_trained():
+    conv = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello!"}]
+    assert render(conv) == [("User: Hi\n", False), ("Assistant: ", False), ("Hello!\n\n", True)]
+
+
+def test_normalize_collapses_blank_lines():
+    assert normalize("  a\n\n\nb  ") == "a\nb"
+
+
+def _write(tmp_path, name, lines):
+    folder = tmp_path / "chat"
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text("\n".join(lines), encoding="utf-8")
+    return name
+
+
+def test_load_messages_and_dolly_formats(tmp_path):
+    name = _write(tmp_path, "x.jsonl", [
+        json.dumps({"instruction": "instr", "context": "ctx", "response": "resp"}),
+        json.dumps({"messages": [{"role": "user", "content": "only a question"}]}),
+        json.dumps({"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}),
+    ])
+    convs = load_conversations(name, tmp_path)
+    assert convs == [
+        [{"role": "user", "content": "instr\nctx"}, {"role": "assistant", "content": "resp"}],
+        [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}],
+    ]
+
+
+def test_load_bad_json_names_the_line(tmp_path):
+    name = _write(tmp_path, "bad.jsonl", [
+        json.dumps({"instruction": "i", "context": "", "response": "r"}),
+        "{not json",
+    ])
+    with pytest.raises(DataError, match="Line 2 of"):
+        load_conversations(name, tmp_path)
+
+
+def test_load_file_outside_the_chat_folder_is_refused(tmp_path):
+    with pytest.raises(DataError):
+        load_conversations("../secret.jsonl", tmp_path)
+
+
+def test_load_with_no_assistant_reply_is_an_error(tmp_path):
+    name = _write(tmp_path, "empty.jsonl", [json.dumps({"messages": [{"role": "user", "content": "q"}]})])
+    with pytest.raises(DataError, match="no conversations with an assistant reply"):
+        load_conversations(name, tmp_path)
+
+
+def test_builtin_set_fits_shakespeare_characters(tmp_path):
+    convs = load_conversations("chat-basics", tmp_path)
+    assert len(convs) == 150
+    exchanges = [sum(1 for m in c if m["role"] == "assistant") for c in convs]
+    assert exchanges.count(1) == 120 and exchanges.count(2) == 30
+    allowed = set(load_text("shakespeare")) - {"3"}
+    for conv in convs:
+        for m in conv:
+            assert set(m["content"]) <= allowed, m["content"]
+            if m["role"] == "assistant":
+                assert len(m["content"]) <= 200
+
+
+def _builtin_text(tmp_path):
+    convs = load_conversations("chat-basics", tmp_path)
+    return convs, "".join(t for c in convs for t, _ in render(c))
+
+
+def test_examples_ignore_non_assistant_positions(tmp_path):
+    convs, text = _builtin_text(tmp_path)
+    tok = CharTokenizer.train(text)
+    ex = ChatExamples(convs, tok, block_size=256)
+    x, y = ex.get("train", 8, "cpu")
+    assert x.shape == y.shape == (8, 256)
+    # rebuild the expected labels for a single conversation and compare
+    conv = convs[0]
+    ids, labels = [], []
+    for seg, trained in render(conv):
+        enc = tok.encode(seg)
+        ids += enc
+        labels += enc if trained else [-100] * len(enc)
+    one = ChatExamples([conv, conv], tok, block_size=256)
+    x1, y1 = one.get("train", 1, "cpu")
+    n = len(ids) - 1
+    assert x1[0, :n].tolist() == ids[:-1]
+    assert y1[0, :n].tolist() == labels[1:]
+    assert (y1[0, n:] == -100).all()
+    assert (y1[0, :n] != -100).any()
+
+
+def test_unknown_characters_are_dropped_and_counted():
+    # "abc " plus the characters of the chat template itself
+    tok = CharTokenizer.train("abc " + "User: \nAssistant: ")
+    conv = [{"role": "user", "content": "abcé9"}, {"role": "assistant", "content": "abc"}]
+    ex = ChatExamples([conv], tok, block_size=64)
+    assert ex.dropped_chars == 2
+    x, _ = ex.get("train", 1, "cpu")
+    used = x[0][: len("User: abc\nAssistant: abc\n\n") - 1]
+    assert 0 not in used.tolist()
+
+
+def test_chat_prompt_and_cut_reply():
+    assert chat_prompt([], "Hi") == "User: Hi\nAssistant: "
+    assert cut_reply("Sure.\n\nUser: x") == "Sure."
+    assert END == "\n\n"
+
+
+def test_fit_prompt_keeps_newest_tokens():
+    assert fit_prompt(list(range(10)), 4) == [6, 7, 8, 9]
