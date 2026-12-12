@@ -480,14 +480,24 @@ def create_app(
         tok.save(run.dir / "tokenizer.json")
         return run.summary()
 
+    def listed(run) -> dict:
+        """A run's summary plus what the Runs view shows about its size."""
+        s = run.summary()
+        preset = PRESETS.get(s["settings"].get("preset") or "")
+        try:
+            params = count_params(ModelConfig.from_dict(s["settings"]["model"]))
+        except (KeyError, TypeError):
+            params = None
+        return {**s, "size_name": preset.name if preset else None, "params": params}
+
     @app.get("/runs")
     def list_runs():
-        return [r.summary() for r in store.list()]
+        return [listed(r) for r in store.list()]
 
     @app.get("/runs/{run_id}")
     def run_detail(run_id: str):
         run = get_run(run_id)
-        return json_safe({**run.summary(), "metrics": run.metrics(), "samples": run.samples()})
+        return json_safe({**listed(run), "metrics": run.metrics(), "samples": run.samples()})
 
     @app.post("/runs/{run_id}/start")
     def start_run(run_id: str):

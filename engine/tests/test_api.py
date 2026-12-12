@@ -406,3 +406,17 @@ def test_shutdown_calls_hook(tmp_path):
 def test_presets_show_their_shape(client):
     tiny = client.get("/presets?vocab_size=65").json()[0]
     assert {"n_layer": 4, "n_head": 4, "n_embd": 128, "block_size": 128}.items() <= tiny.items()
+
+
+def test_runs_list_their_size_and_parameters(client):
+    tiny = client.post("/runs", json=run_body(name="a")).json()["id"]
+    custom = client.post(
+        "/runs",
+        json=run_body(name="b", preset=None, model={"n_layer": 1, "n_head": 2, "n_embd": 32, "block_size": 32}),
+    ).json()["id"]
+    by_id = {r["id"]: r for r in client.get("/runs").json()}
+    assert by_id[tiny]["size_name"] == "Tiny"
+    assert by_id[custom]["size_name"] is None
+    assert by_id[tiny]["params"] > by_id[custom]["params"] > 0
+    detail = client.get(f"/runs/{custom}").json()
+    assert detail["params"] == by_id[custom]["params"] and detail["size_name"] is None

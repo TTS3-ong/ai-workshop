@@ -1,0 +1,271 @@
+import { useEffect, useState } from 'react';
+import { formatParams } from '../format';
+import { useDraft, useGoTo } from './context';
+import { LossChart, SERIES_COLORS } from './LossChart';
+import { StepFrame } from './StepFrame';
+
+interface RunRow {
+  id: string;
+  name: string;
+  status: 'created' | 'running' | 'paused' | 'finished' | 'error';
+  created_at: string;
+  size_name: string | null;
+  params: number | null;
+  settings: {
+    source: string;
+    tokenizer: { kind: 'char' | 'bpe'; vocab_size: number };
+    model: { block_size: number };
+    train: { max_steps: number; batch_size: number; learning_rate: number };
+    clean?: { lowercase?: boolean; collapse_whitespace?: boolean; ascii_only?: boolean };
+  };
+}
+
+type RunDetail = RunRow & {
+  metrics: { step: number; train_loss: number; val_loss: number | null }[];
+  samples: { step: number; text: string }[];
+};
+
+/** Distinct colours come from a fixed palette of this many. */
+const MAX_COMPARE = SERIES_COLORS.length;
+
+const STATUS: Record<RunRow['status'], string> = {
+  created: 'Not started',
+  running: 'Training',
+  paused: 'Paused',
+  finished: 'Finished',
+  error: 'Error',
+};
+
+const learn = (
+  <>
+    <p>Every training run is saved here with its settings, its loss curves and what it wrote along the way.</p>
+    <p>
+      Comparing runs is how you find out how far your computer can go. Change <strong>one thing at a time</strong>, such as the model size, the
+      number of steps or the learning rate, and compare the validation loss: lower is better. If two things change at once, you can't tell which one
+      made the difference.
+    </p>
+  </>
+);
+
+function sizeOf(r: RunRow): string {
+  if (r.size_name) return r.size_name;
+  return r.params !== null ? `Custom (${formatParams(r.params)})` : 'Custom';
+}
+
+function tokenizerOf(r: RunRow): string {
+  return r.settings.tokenizer.kind === 'char' ? 'Characters' : `Word pieces, ${r.settings.tokenizer.vocab_size}`;
+}
+
+function cleaningOf(r: RunRow): string {
+  const c = r.settings.clean ?? {};
+  const parts = [c.lowercase && 'Lowercase', c.collapse_whitespace && 'Collapsed spaces', c.ascii_only && 'ASCII only'].filter(Boolean);
+  return parts.length ? parts.join(', ') : 'None';
+}
+
+function bestValidation(d: RunDetail): string {
+  const vals = d.metrics.map((m) => m.val_loss).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  return vals.length ? Math.min(...vals).toFixed(3) : '—';
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function Compare({ ids, dataName }: { ids: string[]; dataName: (source: string) => string }) {
+  const [details, setDetails] = useState<RunDetail[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    void Promise.all(ids.map((id) => window.aiw.engineRequest<RunDetail & { error?: string }>('GET', `/runs/${id}`))).then((rs) => {
+      if (!current) return;
+      const bad = rs.find((r) => r.status !== 200);
+      if (bad) setError(bad.data?.error ?? 'A run could not be loaded.');
+      else setDetails(rs.map((r) => r.data));
+    });
+    return () => {
+      current = false;
+    };
+  }, [ids]);
+
+  if (error) return <p className="error-text">{error}</p>;
+  if (!details) return <p className="muted">Loading the runs…</p>;
+
+  const series = details.map((d, i) => ({
+    name: d.name,
+    color: SERIES_COLORS[i],
+    points: d.metrics.map((m) => ({ x: m.step, y: m.val_loss ?? NaN })),
+  }));
+  const rows: [string, (d: RunDetail) => string][] = [
+    ['Model size', sizeOf],
+    ['Parameters', (d) => (d.params !== null ? formatParams(d.params) : '—')],
+    ['Context length', (d) => String(d.settings.model.block_size)],
+    ['Batch size', (d) => String(d.settings.train.batch_size)],
+    ['Steps', (d) => d.settings.train.max_steps.toLocaleString('en')],
+    ['Learning rate', (d) => String(d.settings.train.learning_rate)],
+    ['Data', (d) => dataName(d.settings.source)],
+    ['Cleaning', cleaningOf],
+    ['Tokenizer', tokenizerOf],
+    ['Best validation loss', bestValidation],
+    ['Status', (d) => STATUS[d.status] ?? d.status],
+  ];
+
+  return (
+    <section className="compare" aria-label="Comparison">
+      <h3>Validation loss</h3>
+      <LossChart series={series} />
+      <div className="card table-wrap">
+        <table className="compare-table" aria-label="Compared runs">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="visually-hidden">Setting</span>
+              </th>
+              {details.map((d, i) => (
+                <th key={d.id} scope="col">
+                  <span className="swatch" style={{ background: SERIES_COLORS[i] }} aria-hidden="true" /> {d.name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, value]) => (
+              <tr key={label}>
+                <th scope="row">{label}</th>
+                {details.map((d) => (
+                  <td key={d.id}>{value(d)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="compare-samples">
+        {details.map((d) => {
+          const newest = d.samples[d.samples.length - 1];
+          return (
+            <div key={d.id} className="card">
+              <h3>{d.name}</h3>
+              {newest ? (
+                <>
+                  <span className="muted small">Step {newest.step.toLocaleString('en')}</span>
+                  <pre className="written">{newest.text}</pre>
+                </>
+              ) : (
+                <p className="muted small">No sample yet.</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function RunsView() {
+  const [draft, setDraft] = useDraft();
+  const goTo = useGoTo();
+  const [runs, setRuns] = useState<RunRow[] | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [compared, setCompared] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    void window.aiw.engineRequest<RunRow[] & { error?: string }>('GET', '/runs').then((r) => {
+      if (r.status === 200 && Array.isArray(r.data)) setRuns(r.data);
+      else {
+        setError((r.data as { error?: string } | null)?.error ?? 'The runs could not be loaded.');
+        setRuns([]);
+      }
+    });
+    void window.aiw.engineRequest<{ source: string; name: string }[]>('GET', '/datasets').then((r) => {
+      if (r.status === 200 && Array.isArray(r.data)) setNames(Object.fromEntries(r.data.map((d) => [d.source, d.name])));
+    });
+  }, []);
+
+  const dataName = (source: string) => names[source] ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
+
+  function toggle(id: string, on: boolean) {
+    setChecked((c) => (on ? [...c, id] : c.filter((x) => x !== id)));
+  }
+
+  function open(id: string) {
+    setDraft({ ...draft, activeRunId: id });
+    goTo('training');
+  }
+
+  // Keep the list's order (newest first), so each run keeps its colour.
+  const selected = runs ? runs.filter((r) => checked.includes(r.id)).map((r) => r.id) : [];
+
+  return (
+    <StepFrame title="Runs" learn={learn}>
+      {error && <p className="error-text">{error}</p>}
+      {runs === null ? (
+        <p className="muted">Loading the runs…</p>
+      ) : runs.length === 0 ? (
+        <p className="muted">No runs yet. Train a model in step 4 to see it here.</p>
+      ) : (
+        <>
+          <div className="card table-wrap">
+            <table className="runs-table" aria-label="Runs">
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span className="visually-hidden">Select</span>
+                  </th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Model size</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Tokenizer</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Open</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((r) => {
+                  const on = checked.includes(r.id);
+                  return (
+                    <tr key={r.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.name}`}
+                          checked={on}
+                          disabled={!on && checked.length >= MAX_COMPARE}
+                          onChange={(e) => toggle(r.id, e.target.checked)}
+                        />
+                      </td>
+                      <td>{r.name}</td>
+                      <td>{sizeOf(r)}</td>
+                      <td>{dataName(r.settings.source)}</td>
+                      <td>{tokenizerOf(r)}</td>
+                      <td>{STATUS[r.status] ?? r.status}</td>
+                      <td className="muted">{formatDate(r.created_at)}</td>
+                      <td>
+                        <button onClick={() => open(r.id)}>Open</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="row-actions">
+            <button className="primary" disabled={selected.length < 2} onClick={() => setCompared(selected)}>
+              Compare selected
+            </button>
+            <span className="muted small">
+              {checked.length >= MAX_COMPARE ? `Up to ${MAX_COMPARE} runs can be compared at once.` : 'Tick two or more runs to compare them.'}
+            </span>
+          </div>
+          {compared && <Compare key={compared.join()} ids={compared} dataName={dataName} />}
+        </>
+      )}
+    </StepFrame>
+  );
+}

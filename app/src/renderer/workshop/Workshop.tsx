@@ -5,6 +5,7 @@ import { EngineBanner } from './EngineBanner';
 import { GenerateStep } from './GenerateStep';
 import { ModelStep } from './ModelStep';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
+import { RunsView } from './RunsView';
 import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
 import { TrainingStep } from './TrainingStep';
@@ -39,7 +40,8 @@ function stepView(key: StepKey): ReactNode {
   if (key === 'model') return <ModelStep />;
   if (key === 'training') return <TrainingStep />;
   if (key === 'generate') return <GenerateStep />;
-  const title = key === 'runs' ? 'Runs' : PATH.find((p) => p.key === key)!.title;
+  if (key === 'runs') return <RunsView />;
+  const title = PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }
 
