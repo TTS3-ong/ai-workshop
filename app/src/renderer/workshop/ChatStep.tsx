@@ -1,0 +1,251 @@
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useDraft } from './context';
+import type { RunRow } from './FinetuneStep';
+import { errorOf } from './LiveRun';
+import { StepFrame } from './StepFrame';
+
+type Message = { role: 'user' | 'assistant'; content: string };
+/** One bot's side of the chat: its history, whether it is answering, and its last error. */
+type Column = { messages: Message[]; thinking: boolean; error: string | null };
+const emptyColumn: Column = { messages: [], thinking: false, error: null };
+
+const learn = (
+  <>
+    <p>
+      A chat is the training format again. Each time you send a message, the whole conversation so far is written out as "User: …" and
+      "Assistant: …" turns and sent to the model. The model continues after the last "Assistant: " one token at a time, until it writes
+      a blank line, which ends its turn, or reaches the reply length.
+    </p>
+    <p>
+      The model has no memory of its own. It only sees what fits in its <strong>context</strong>, the number of tokens it can read at once.
+      In a long chat the oldest turns are left out, so it forgets the start of the conversation.
+    </p>
+    <p>
+      Small models make things up. A reply can sound sure and still be wrong, and replies are shown exactly as the model wrote them.
+    </p>
+    <p>
+      Try a model that was not fine-tuned, too: it has never seen a conversation, so it doesn't answer in turns. Compare it with its
+      fine-tuned version side by side.
+    </p>
+  </>
+);
+
+export function botType(run: RunRow): string {
+  if (run.kind === 'chat') return 'chat fine-tuned';
+  if (run.kind === 'open') return 'open model, chat fine-tuned';
+  return 'not fine-tuned';
+}
+
+function defaultBot(runs: RunRow[], preferred: string | null): string {
+  if (preferred && runs.some((r) => r.id === preferred)) return preferred;
+  return (runs.find((r) => r.kind === 'chat' || r.kind === 'open') ?? runs[0])?.id ?? '';
+}
+
+function BotSelect({ label, runs, value, onChange }: { label: string; runs: RunRow[]; value: string; onChange: (id: string) => void }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select className="wide" value={value} onChange={(e) => onChange(e.target.value)}>
+        {runs.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name} — {botType(r)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Conversation({ title, column }: { title: string | null; column: Column }) {
+  return (
+    <div className="chat-column">
+      {title && <h3>{title}</h3>}
+      <ol className="conversation" aria-label="Conversation">
+        {column.messages.map((m, i) =>
+          m.role === 'user' ? (
+            <li key={i} className="user">
+              {m.content}
+            </li>
+          ) : (
+            <li key={i} className="bot">
+              {m.content === '' ? <span className="muted">(no answer)</span> : m.content}
+            </li>
+          ),
+        )}
+        {column.thinking && <li className="thinking muted">Thinking…</li>}
+      </ol>
+      {column.error && (
+        <p className="error-text small" role="alert">
+          {column.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ChatStep() {
+  const [draft] = useDraft();
+  const [runs, setRuns] = useState<RunRow[] | null>(null);
+  const [first, setFirst] = useState('');
+  const [second, setSecond] = useState('');
+  const [compare, setCompare] = useState(false);
+  const [columns, setColumns] = useState<[Column, Column]>([emptyColumn, emptyColumn]);
+  const [text, setText] = useState('');
+  const [temperature, setTemperature] = useState('0.8');
+  const [useTopK, setUseTopK] = useState(true);
+  const [topK, setTopK] = useState('40');
+  const [length, setLength] = useState('200');
+
+  useEffect(() => {
+    void window.aiw.engineRequest<RunRow[]>('GET', '/runs').then((r) => {
+      const list = r.status === 200 && Array.isArray(r.data) ? r.data.filter((x) => x.has_checkpoint) : [];
+      setRuns(list);
+      const a = defaultBot(list, draft.finetuneRunId);
+      setFirst(a);
+      setSecond(list.find((x) => x.id !== a)?.id ?? a);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const k = Number(topK);
+  const topKOk = !useTopK || (Number.isInteger(k) && k >= 1 && k <= 200);
+  const len = Number(length);
+  const lengthOk = Number.isInteger(len) && len >= 1 && len <= 1000;
+  const waiting = columns[0].thinking || columns[1].thinking;
+  const canSend = text.trim() !== '' && first !== '' && topKOk && lengthOk && !waiting;
+
+  const setColumn = (i: 0 | 1, f: (c: Column) => Column) =>
+    setColumns((cs) => (i === 0 ? [f(cs[0]), cs[1]] : [cs[0], f(cs[1])]));
+
+  async function ask(i: 0 | 1, runId: string, history: Message[]) {
+    const r = await window.aiw.engineRequest<{ reply: string }>('POST', `/runs/${runId}/chat`, {
+      messages: history,
+      max_new_tokens: len,
+      temperature: Number(temperature),
+      top_k: useTopK ? k : null,
+    });
+    setColumn(i, (c) =>
+      r.status === 200
+        ? { messages: [...c.messages, { role: 'assistant', content: r.data.reply }], thinking: false, error: null }
+        : { ...c, thinking: false, error: errorOf(r, 'The bot could not answer.') },
+    );
+  }
+
+  function send() {
+    if (!canSend) return;
+    const message: Message = { role: 'user', content: text.trim() };
+    setText('');
+    const bots: [0 | 1, string][] = compare ? [[0, first], [1, second]] : [[0, first]];
+    for (const [i, runId] of bots) {
+      const history = [...columns[i].messages, message];
+      setColumn(i, () => ({ messages: history, thinking: true, error: null }));
+      void ask(i, runId, history);
+    }
+  }
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  }
+
+  const nameOf = (id: string) => runs?.find((r) => r.id === id)?.name ?? null;
+
+  return (
+    <StepFrame title="Chat" learn={learn}>
+      {runs === null ? (
+        <p className="muted">Loading your bots…</p>
+      ) : runs.length === 0 ? (
+        <p className="muted">Train or fine-tune a model first.</p>
+      ) : (
+        <>
+          <div className="card">
+            <BotSelect
+              label="Bot"
+              runs={runs}
+              value={first}
+              onChange={(id) => {
+                setFirst(id);
+                setColumn(0, () => emptyColumn);
+              }}
+            />
+            <label className="check">
+              <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+              <span>Compare with another bot</span>
+            </label>
+            {compare && (
+              <BotSelect
+                label="Second bot"
+                runs={runs}
+                value={second}
+                onChange={(id) => {
+                  setSecond(id);
+                  setColumn(1, () => emptyColumn);
+                }}
+              />
+            )}
+            <p className="muted small">Small models make things up, and a model that was not fine-tuned does not answer in turns.</p>
+          </div>
+
+          <div className={`card chat ${compare ? 'two' : ''}`}>
+            <div className="chat-columns">
+              <Conversation title={compare ? nameOf(first) : null} column={columns[0]} />
+              {compare && <Conversation title={nameOf(second)} column={columns[1]} />}
+            </div>
+            <label className="field stacked">
+              <span>Message</span>
+              <textarea
+                rows={2}
+                value={text}
+                maxLength={10_000}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={onKey}
+                placeholder="Write a message. Enter sends, Shift+Enter starts a new line."
+              />
+            </label>
+            <div className="actions">
+              <button className="primary" disabled={!canSend} onClick={send}>
+                Send
+              </button>
+              <button disabled={waiting} onClick={() => setColumns([emptyColumn, emptyColumn])}>
+                New conversation
+              </button>
+            </div>
+          </div>
+
+          <details className="card advanced">
+            <summary>Settings</summary>
+            <label className="field">
+              <span>Temperature</span>
+              <input
+                type="range"
+                aria-label="Temperature"
+                min={0.1}
+                max={2}
+                step={0.1}
+                value={temperature}
+                onChange={(e) => setTemperature(e.target.value)}
+              />
+              <span className="tabular">{Number(temperature).toFixed(1)}</span>
+            </label>
+            <div className="field">
+              <label className="check">
+                <input type="checkbox" checked={useTopK} onChange={(e) => setUseTopK(e.target.checked)} />
+                <span>Only pick from the top k tokens</span>
+              </label>
+              <input type="number" min={1} max={200} value={topK} disabled={!useTopK} aria-label="k" onChange={(e) => setTopK(e.target.value)} />
+            </div>
+            {!topKOk && <p className="error-text small">k must be a whole number from 1 to 200.</p>}
+            <label className="field">
+              <span>Reply length</span>
+              <input type="number" min={1} max={1000} value={length} onChange={(e) => setLength(e.target.value)} />
+              <span className="muted small">tokens</span>
+            </label>
+            {!lengthOk && <p className="error-text small">The reply length must be a whole number from 1 to 1000.</p>}
+          </details>
+        </>
+      )}
+    </StepFrame>
+  );
+}

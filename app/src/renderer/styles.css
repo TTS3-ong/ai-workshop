@@ -362,3 +362,31 @@ mark {
   font-family: 'IBM Plex Sans', system-ui, sans-serif;
   color: var(--amber);
 }
+
+/* --- Chat ------------------------------------------------------------------ */
+.do .check { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+.chat-columns { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.chat.two .chat-columns { grid-template-columns: 1fr 1fr; }
+.chat-column h3 { margin: 0 0 8px; font-size: 14px; }
+.conversation {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 140px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.conversation li {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.conversation li.user { align-self: flex-end; background: var(--amber-dim); border-bottom-right-radius: 4px; }
+.conversation li.bot { align-self: flex-start; background: var(--ink); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.conversation li.thinking { align-self: flex-start; padding-left: 4px; }
+.chat .field.stacked textarea { width: 100%; resize: vertical; }

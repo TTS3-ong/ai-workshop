@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { DraftContext, NavContext, RunsChangedContext } from './context';
+import { ChatStep } from './ChatStep';
 import { DataStep } from './DataStep';
 import { EngineBanner } from './EngineBanner';
 import { FinetuneStep } from './FinetuneStep';
@@ -42,6 +43,7 @@ function stepView(key: StepKey): ReactNode {
   if (key === 'training') return <TrainingStep />;
   if (key === 'generate') return <GenerateStep />;
   if (key === 'finetune') return <FinetuneStep />;
+  if (key === 'chat') return <ChatStep />;
   if (key === 'runs') return <RunsView />;
   const title = PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
