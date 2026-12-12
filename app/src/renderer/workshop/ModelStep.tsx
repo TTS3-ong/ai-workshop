@@ -16,7 +16,7 @@ interface Spec { n_layer: number; n_head: number; n_embd: number; block_size: nu
 
 const REAL_CODE = ['Block', 'CausalSelfAttention', 'MLP'].map((n) => extractPythonClass(modelSource, n)).filter(Boolean).join('\n\n\n');
 
-function FitLine({ fit }: { fit: Fit }) {
+export function FitLine({ fit }: { fit: Fit }) {
   if (fit.status === 'fits') return <span className="fit fits">Fits your computer</span>;
   if (fit.status === 'tight') return <span className="fit tight">Tight: may be slow or run out of memory</span>;
   return <span className="fit too-big">Too big: {fit.reason}</span>;

@@ -51,6 +51,9 @@ def _mps() -> bool:
 def probe(data_dir: Path) -> HardwareInfo:
     """Detect the hardware. Never raises because of GPU drivers."""
     ram = int(psutil.virtual_memory().total)
+    # End-to-end tests pretend to have more memory, so an open model's card can be used on a small test machine.
+    if os.environ.get("AIW_TEST_RAM_BYTES", "").isdigit():
+        ram = int(os.environ["AIW_TEST_RAM_BYTES"])
     cores = psutil.cpu_count(logical=True) or os.cpu_count() or 1
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)

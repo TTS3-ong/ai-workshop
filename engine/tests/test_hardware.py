@@ -31,3 +31,10 @@ def test_available_memory_rules():
 def test_to_dict_has_all_fields(tmp_path):
     d = probe(tmp_path).to_dict()
     assert set(d) == {"device", "gpu_name", "vram_bytes", "ram_bytes", "cpu_cores", "disk_free_bytes"}
+
+
+def test_ram_can_be_overridden_for_end_to_end_tests(tmp_path, monkeypatch):
+    from aiw_engine.hardware import probe
+
+    monkeypatch.setenv("AIW_TEST_RAM_BYTES", str(64 * 1024**3))
+    assert probe(tmp_path).ram_bytes == 64 * 1024**3

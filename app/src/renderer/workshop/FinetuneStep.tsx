@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DOWNLOADABLE } from '../../shared/catalog';
-import type { DatasetEvent, EngineResponse } from '../../shared/types';
-import { formatBytes } from '../format';
+import type { DatasetEvent, EngineResponse, PresetSummary } from '../../shared/types';
+import { formatBytes, formatParams } from '../format';
 import { ChatFormatDiagram } from './ChatFormatDiagram';
 import { useDraft } from './context';
 import { errorOf, LiveRun } from './LiveRun';
+import { FitLine } from './ModelStep';
 import { StepFrame } from './StepFrame';
 import { finetuneSteps, schedule } from './training';
 
@@ -42,6 +43,11 @@ const learn = (
     <p>
       A tiny model learns the shape of a conversation long before it says anything sensible: expect turns that look right with words
       that don't make sense yet.
+    </p>
+    <p>
+      An <strong>open model</strong> was pretrained by others on billions of words, far more than a home computer could read. Fine-tuning
+      it is quicker and gives better answers, but you didn't build what it knows. Fine-tuning your own model instead shows every step. Chat
+      with both in step 7 to compare them.
     </p>
   </>
 );
@@ -338,6 +344,120 @@ function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
   );
 }
 
+type OpenModel = {
+  key: string;
+  name: string;
+  params: number;
+  license: string;
+  approx_bytes: number;
+  blurb: string;
+  downloaded: boolean;
+  fit: PresetSummary['fit'];
+};
+type ModelDownload = { received: number; total: number | null } | { error: string };
+
+/** Track 2: a small model others pretrained, downloaded once. */
+function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
+  const [models, setModels] = useState<OpenModel[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [dl, setDl] = useState<Record<string, ModelDownload>>({});
+  const [chosen, setChosen] = useState<OpenModel | null>(null);
+
+  const load = async () => {
+    const r = await window.aiw.engineRequest<OpenModel[]>('GET', '/open-models?batch_size=4');
+    if (r.status === 200 && Array.isArray(r.data)) setModels(r.data);
+    else setError(errorOf(r, 'The open models could not be listed.'));
+  };
+  useEffect(() => {
+    void load();
+    return window.aiw.onModelEvent((e: DatasetEvent) => {
+      setDl((d) => {
+        const next = { ...d };
+        if (e.type === 'progress') next[e.key] = { received: e.receivedBytes, total: e.totalBytes };
+        else if (e.type === 'error') next[e.key] = { error: e.message };
+        else delete next[e.key];
+        return next;
+      });
+      if (e.type === 'done' || e.type === 'cancelled' || e.type === 'error') void load();
+    });
+  }, []);
+
+  if (error) return <p className="error-text">{error}</p>;
+  if (!models) return <p className="muted">Loading the open models…</p>;
+  if (chosen) {
+    return (
+      <>
+        <div className="card">
+          <h3>Start from {chosen.name}</h3>
+          <p className="muted small">
+            {formatParams(chosen.params)} parameters, pretrained by others. Licence: {chosen.license}.
+          </p>
+          <div className="row-actions">
+            <button onClick={() => setChosen(null)}>Choose another model</button>
+          </div>
+        </div>
+        <FinetuneForm
+          title={`Fine-tune ${chosen.name}`}
+          target={{ open_model: chosen.key }}
+          defaultName={`${chosen.name} (chat)`}
+          defaultLr="3e-5"
+          defaultBatch={4}
+          create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/open-models/${chosen.key}/runs`, body)}
+          onStarted={onStarted}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="sizes">
+      {models.map((m) => {
+        const tooBig = m.fit.status === 'too_big';
+        const state = dl[m.key];
+        return (
+          <article key={m.key} className={`card size ${tooBig ? 'too-big' : ''}`} aria-label={m.name}>
+            <div className="size-head">
+              <h3>{m.name}</h3>
+              <span className="params">{formatParams(m.params)} parameters</span>
+            </div>
+            <p className="muted small">{m.blurb}</p>
+            <p className="small shape">
+              Licence: {m.license}. Download: {formatBytes(m.approx_bytes)}
+            </p>
+            <FitLine fit={m.fit} />
+            {m.downloaded ? (
+              <div className="row-actions">
+                <button className="primary" disabled={tooBig} onClick={() => setChosen(m)}>
+                  Use {m.name}
+                </button>
+              </div>
+            ) : state && 'received' in state ? (
+              <div className="row-actions">
+                <progress aria-label={`Downloading ${m.name}`} value={state.received} max={state.total ?? m.approx_bytes} />
+                <span className="muted small">{formatBytes(state.received)}</span>
+                <button onClick={() => void window.aiw.cancelModelDownload(m.key)}>Cancel</button>
+              </div>
+            ) : (
+              <div className="row-actions">
+                <button
+                  disabled={tooBig}
+                  onClick={() => {
+                    setDl((d) => ({ ...d, [m.key]: { received: 0, total: null } }));
+                    void window.aiw.downloadOpenModel(m.key);
+                  }}
+                >
+                  Download (~{Math.round(m.approx_bytes / 1e6)} MB)
+                </button>
+                {state && 'error' in state && <p className="error-text small">{state.error}</p>}
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 type Track = 'own' | 'open';
 
 function TrackChoice({ value, onChange }: { value: Track; onChange: (t: Track) => void }) {
@@ -374,7 +494,7 @@ export function FinetuneStep() {
       ) : (
         <>
           <TrackChoice value={track} onChange={setTrack} />
-          {track === 'own' && <OwnTrack onStarted={started} />}
+          {track === 'own' ? <OwnTrack onStarted={started} /> : <OpenTrack onStarted={started} />}
         </>
       )}
     </StepFrame>
