@@ -658,3 +658,27 @@ def test_open_models_are_judged_at_the_largest_batch_that_fits(open_client, monk
         r = c.post("/open-models/smollm2-135m/runs", json={"name": "open", "dataset": "chat-basics"})
         assert r.status_code == 200, r.text
         assert r.json()["settings"]["train"]["batch_size"] == 1
+
+
+def test_a_lowercase_parent_reads_conversations_and_chats_in_lowercase(client, monkeypatch):
+    import json
+
+    import aiw_engine.api as api
+
+    body = run_body(clean={"lowercase": True}, train={"max_steps": 10, "batch_size": 4, **FAST})
+    rid = client.post("/runs", json=body).json()["id"]
+    assert client.post(f"/runs/{rid}/start").status_code == 200
+    wait_status(client, rid, "finished", timeout=60)
+    folder = Path(client.app.state.data_dir) / "chat"
+    folder.mkdir()
+    line = {"messages": [{"role": "user", "content": "Hello there"}, {"role": "assistant", "content": "Yes indeed"}]}
+    (folder / "x.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    r = client.post("/chat-datasets/preview", json={"source": "x.jsonl", "run_id": rid}).json()
+    assert r["dropped_chars"] == 0
+    assert r["examples"][0][0]["text"].startswith("user: hello")
+
+    prompts: list[str] = []
+    monkeypatch.setattr(api, "write_reply", lambda model, tok, prompt, *a, **k: prompts.append(prompt) or "ok")
+    msg = {"messages": [{"role": "user", "content": "Hello"}], "max_new_tokens": 5}
+    assert client.post(f"/runs/{rid}/chat", json=msg).status_code == 200
+    assert prompts == ["user: hello\nassistant: "]

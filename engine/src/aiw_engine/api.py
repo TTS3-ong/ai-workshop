@@ -25,6 +25,7 @@ from .chat import (
     END,
     ChatExamples,
     chat_prompt,
+    clean_for_chat,
     drop_unknown,
     list_chat_datasets,
     load_conversations,
@@ -583,7 +584,8 @@ def create_app(
         tc = TrainConfig.from_dict(s["train"])
         if kind == "chat":
             cfg = ModelConfig.from_dict(s["model"])
-            examples = ChatExamples(load_conversations(s["dataset"], data_dir), tok, cfg.block_size, tc.seed)
+            examples = ChatExamples(load_conversations(s["dataset"], data_dir), tok, cfg.block_size, tc.seed,
+                                    clean=s.get("clean"))
             parent = None
             if not run.checkpoint_path.exists():
                 try:
@@ -617,7 +619,8 @@ def create_app(
                         model.load_state_dict(parent.load_checkpoint()["model"])
                     trainer = Trainer(
                         run, tc, tok, model, examples, hw().device, ckpt_meta={"model_cfg": cfg.to_dict()},
-                        sample_prompt=chat_prompt([], "Hello! Who are you?"), sample_stop=END,
+                        sample_prompt=clean_for_chat(chat_prompt([], "Hello! Who are you?"), s.get("clean")),
+                        sample_stop=END,
                     )
                 elif kind == "open":
                     model, _ = load_open_model(data_dir, key)
@@ -763,6 +766,7 @@ def create_app(
     @app.post("/chat-datasets/preview")
     def chat_dataset_preview(body: ChatPreviewBody):
         convs = load_conversations(body.source, data_dir)
+        clean = None
         if body.open_model is not None:
             open_model(body.open_model)
             tok = open_tokenizer(data_dir, body.open_model)
@@ -771,11 +775,12 @@ def create_app(
             run = get_run(body.run_id)
             tok = load_tokenizer(run.dir / "tokenizer.json")
             block_size = run_block_size(run)
+            clean = run.settings.get("clean")
         else:
             raise ApiError(400, "Choose a model to preview the conversations with.")
-        examples = ChatExamples(convs, tok, block_size)
+        examples = ChatExamples(convs, tok, block_size, clean=clean)
         shown = [
-            [{"text": drop_unknown(text, tok)[0], "trained": trained_} for text, trained_ in render(c)]
+            [{"text": drop_unknown(clean_for_chat(text, clean), tok)[0], "trained": trained_} for text, trained_ in render(c)]
             for c in convs[:3]
         ]
         return {"conversations": len(convs), "examples": shown, "dropped_chars": examples.dropped_chars,
@@ -791,7 +796,7 @@ def create_app(
         tok = load_tokenizer(parent.dir / "tokenizer.json")
         cfg = ModelConfig.from_dict(ps["model"])
         convs = load_conversations(body.dataset, data_dir)
-        ChatExamples(convs, tok, cfg.block_size)  # surface data problems now, not at start
+        ChatExamples(convs, tok, cfg.block_size, clean=ps.get("clean"))  # surface data problems now, not at start
         tc = finetune_train(body.train, len(convs), 1e-4, min(int(ps["train"]["batch_size"]), 16))
         fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
         if fit.status == "too_big":
@@ -824,7 +829,8 @@ def create_app(
         history = [m.model_dump() for m in body.messages[:-1]]
         try:
             model, tok = load_for_generation(run, device)
-            reply = write_reply(model, tok, chat_prompt(history, body.messages[-1].content),
+            prompt = clean_for_chat(chat_prompt(history, body.messages[-1].content), run.settings.get("clean"))
+            reply = write_reply(model, tok, prompt,
                                 body.max_new_tokens, body.temperature, body.top_k, device)
         except Exception as exc:
             generation_failed(exc)

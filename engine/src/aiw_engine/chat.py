@@ -15,6 +15,7 @@ import json
 from collections.abc import Iterator
 from functools import partial
 import re
+import unicodedata
 from pathlib import Path
 
 import torch
@@ -138,7 +139,9 @@ def drop_unknown(text: str, tok: Tokenizer) -> tuple[str, int]:
 class ChatExamples:
     """Masked training examples from conversations, one conversation per row."""
 
-    def __init__(self, conversations: list[list[Message]], tok: Tokenizer, block_size: int, seed: int = 1337):
+    def __init__(self, conversations: list[list[Message]], tok: Tokenizer, block_size: int, seed: int = 1337,
+                 clean: dict | None = None):
+        self._clean = clean
         self.dropped_chars = 0
         self.tokens = 0
         n = len(conversations)
@@ -166,7 +169,7 @@ class ChatExamples:
         ids: list[int] = []
         labels: list[int] = []
         for text, trained in render(conv):
-            text, dropped = drop_unknown(text, tok)
+            text, dropped = drop_unknown(clean_for_chat(text, self._clean), tok)
             self.dropped_chars += dropped
             enc = tok.encode(text)
             ids += enc
@@ -182,6 +185,19 @@ class ChatExamples:
         x, y = self._x[split], self._y[split]
         idx = torch.randint(len(x), (batch_size,), generator=self._gen)
         return x[idx].long().to(device), y[idx].long().to(device)
+
+
+def clean_for_chat(text: str, clean: dict | None) -> str:
+    """Apply a run's lowercase and ASCII-only cleaning, as its model's training text had.
+
+    Collapsing whitespace is left out: it would change the blank line that ends a turn.
+    """
+    c = clean or {}
+    if c.get("ascii_only"):
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    if c.get("lowercase"):
+        text = text.lower()
+    return text
 
 
 def chat_prompt(history: list[Message], message: str) -> str:

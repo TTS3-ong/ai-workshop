@@ -150,3 +150,16 @@ def test_write_reply_stops_at_the_length_limit_and_keeps_the_newest_prompt():
     reply = write_reply(model, tok, chat_prompt([], "b" * 100), 5, 1.0, None, "cpu")
     assert reply == "aaaaa"
     assert model.seen[0] == 11  # block_size 16 - 5 new tokens
+
+
+def test_conversations_are_cleaned_like_the_models_text():
+    """A model trained on lowercased ASCII text still reads "User: " and "Café" (as "user: " and "cafe")."""
+    from aiw_engine.chat import clean_for_chat
+
+    tok = CharTokenizer.train("user: assistant: hello cafe yes\n")
+    conv = [[{"role": "user", "content": "Hello Café"}, {"role": "assistant", "content": "Yes"}]]
+    clean = {"lowercase": True, "ascii_only": True, "collapse_whitespace": True}
+    assert ChatExamples(conv, tok, 64).dropped_chars > 0
+    assert ChatExamples(conv, tok, 64, clean=clean).dropped_chars == 0
+    assert clean_for_chat("User: Hi  there\n\nAssistant: ", clean) == "user: hi  there\n\nassistant: "
+    assert clean_for_chat("Mixed Case", None) == "Mixed Case"
