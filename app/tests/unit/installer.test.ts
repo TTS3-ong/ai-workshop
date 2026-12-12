@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { Installer, needsInstall, readMarker, VERIFY_SCRIPT, type InstallEvent } from '../../src/main/installer';
 import { appPaths } from '../../src/main/paths';
 import type { RunOptions } from '../../src/main/runner';
-import type { TorchChoice } from '../../src/shared/types';
+import { REQUIRED_ENGINE_VERSION, type TorchChoice } from '../../src/shared/types';
 
 const CPU: TorchChoice = { variant: 'cpu', indexUrl: 'https://download.pytorch.org/whl/cpu', supported: true, note: null };
 const VERIFY_OK = '{"torch": "2.9.0", "engine": "0.1.0", "cuda": false, "mps": false}';
@@ -158,9 +158,11 @@ describe('marker helpers', () => {
     expect(readMarker(join(d, 'bad.json'))).toBeNull();
   });
 
-  test('needsInstall', () => {
-    const m = { variant: 'cpu', torchVersion: '2', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' };
+  test('needsInstall: missing marker or an engine of another version', () => {
+    const m = { variant: 'cpu', torchVersion: '2', engineVersion: '0.2.0', cuda: false, mps: false, installedAt: 'x' };
     expect(needsInstall(null)).toBe(true);
+    expect(needsInstall({ ...m, engineVersion: '0.1.0' })).toBe(true);
     expect(needsInstall(m)).toBe(false);
+    expect(REQUIRED_ENGINE_VERSION).toBe('0.2.0');
   });
 });

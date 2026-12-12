@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import type { EngineMarker, InstallEvent, InstallStep, TorchChoice } from '../shared/types';
+import { REQUIRED_ENGINE_VERSION, type EngineMarker, type InstallEvent, type InstallStep, type TorchChoice } from '../shared/types';
 import type { AppPaths } from './paths';
 import type { CommandRunner } from './runner';
 
@@ -38,12 +38,14 @@ export function readMarker(markerFile: string): EngineMarker | null {
 }
 
 /**
- * Setup is needed only when there is no working installation. A different
- * build than today's choice is not a reason: GPU detection can fail for a
- * while (e.g. after a driver update), and a reinstall deletes a working setup.
+ * Setup is needed when there is no working installation, or when the installed
+ * engine is another version than this app needs (a new engine can bring new
+ * libraries). A different PyTorch build than today's choice is not a reason:
+ * GPU detection can fail for a while (e.g. after a driver update), and a
+ * reinstall deletes a working setup.
  */
 export function needsInstall(marker: EngineMarker | null): boolean {
-  return marker === null;
+  return marker === null || marker.engineVersion !== REQUIRED_ENGINE_VERSION;
 }
 
 class StepFailed extends Error {}

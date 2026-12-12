@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, statfsSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, statfsSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { DownloadableDataset } from '../shared/catalog';
-import type {
-  DatasetEvent, EngineMarker, EngineResponse, EngineState, InstallEvent, InstallStep, LauncherState, PresetSummary, Settings,
-  ValidationResult,
+import {
+  REQUIRED_ENGINE_VERSION,
+  type DatasetEvent, type EngineMarker, type EngineResponse, type EngineState, type InstallEvent, type InstallStep,
+  type LauncherState, type PresetSummary, type Settings, type ValidationResult,
 } from '../shared/types';
 import type { EngineOptions } from './engine';
 import { downloadFile } from './download';
@@ -34,11 +35,13 @@ export interface HandlerDeps {
   arch: string;
   /** Dev/test hooks from the environment. */
   env: { torchIndexUrl?: string; enginePython?: string };
+  /** Test hook: replaces https://huggingface.co at the start of open-model file URLs. */
+  openModelBaseUrl?: () => string | null;
   engineFactory: (o: EngineOptions) => EngineLike;
   installerFactory: (d: InstallerDeps) => { install(onEvent: (e: InstallEvent) => void, fromStep?: InstallStep): Promise<boolean> };
   chooseFolder: () => Promise<string | null>;
   openWorkshopWindow: () => Promise<void>;
-  broadcast: (channel: 'launcher-state' | 'install-event' | 'dataset-event', payload: unknown) => void;
+  broadcast: (channel: 'launcher-state' | 'install-event' | 'dataset-event' | 'model-event', payload: unknown) => void;
   fetch: typeof fetch;
   catalog: () => DownloadableDataset[];
   chooseTextSource: (kind: 'file' | 'folder') => Promise<string | null>;
@@ -69,6 +72,7 @@ export function createHandlers(deps: HandlerDeps) {
   let nextSub = 1;
   const subs = new Map<number, () => void>();
   const downloads = new Map<string, AbortController>();
+  const modelDownloads = new Map<string, AbortController>();
 
   const paths = () => appPaths(settings, deps.pathOptions);
   const devPython = deps.pathOptions.isPackaged ? undefined : deps.env.enginePython;
@@ -80,7 +84,11 @@ export function createHandlers(deps: HandlerDeps) {
 
   function marker(choiceVariant: string): EngineMarker | null {
     if (devPython) {
-      return { variant: choiceVariant, torchVersion: 'dev', engineVersion: 'dev', cuda: false, mps: false, installedAt: 'dev' };
+      // A development engine (AIW_ENGINE_PYTHON) is whatever the checkout is: treat it as the version this app needs.
+      return {
+        variant: choiceVariant, torchVersion: 'dev', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false,
+        installedAt: 'dev',
+      };
     }
     return readMarker(paths().markerFile);
   }
@@ -233,11 +241,11 @@ export function createHandlers(deps: HandlerDeps) {
       const ac = new AbortController();
       downloads.set(key, ac);
       const send = (e: DatasetEvent) => deps.broadcast('dataset-event', e);
-      const dir = join(paths().workshopDataDir, 'datasets');
+      const dir = join(paths().workshopDataDir, entry.folder);
       let last = 0;
       try {
         mkdirSync(dir, { recursive: true });
-        await downloadFile(deps.fetch, entry.url, join(dir, `${key}.txt`), (receivedBytes, totalBytes) => {
+        await downloadFile(deps.fetch, entry.url, join(dir, `${key}${entry.ext}`), (receivedBytes, totalBytes) => {
           const now = Date.now();
           if (now - last < 250 && receivedBytes !== totalBytes) return;
           last = now;
@@ -258,11 +266,67 @@ export function createHandlers(deps: HandlerDeps) {
       downloads.get(key)?.abort();
     },
 
+    /**
+     * Download an open model's files one after another. A file is only complete once
+     * downloadFile renames it from <file>.part, so a cut-off download never looks finished;
+     * files that are already complete are kept and skipped.
+     */
+    async downloadOpenModel(key: string): Promise<boolean> {
+      if (modelDownloads.has(key)) return false;
+      const ac = new AbortController();
+      modelDownloads.set(key, ac);
+      const send = (e: DatasetEvent) => deps.broadcast('model-event', e);
+      try {
+        const res = engine?.state.status === 'ready'
+          ? await engine.request<{ key: string; approx_bytes: number; files: { name: string; url: string }[] }[]>('GET', '/open-models')
+          : null;
+        const entry = Array.isArray(res?.data) ? res.data.find((m) => m.key === key) : undefined;
+        if (!entry) {
+          send({ key, type: 'error', message: res ? `Unknown open model '${key}'.` : 'Engine is not running.' });
+          return false;
+        }
+        const dir = join(paths().workshopDataDir, 'models', key);
+        mkdirSync(dir, { recursive: true });
+        const base = deps.openModelBaseUrl?.() ?? null;
+        let done = 0;
+        let last = 0;
+        for (const f of entry.files) {
+          const dest = join(dir, basename(f.name));
+          if (existsSync(dest)) {
+            done += statSync(dest).size;
+            continue;
+          }
+          const url = base && f.url.startsWith('https://huggingface.co') ? base + f.url.slice('https://huggingface.co'.length) : f.url;
+          await downloadFile(deps.fetch, url, dest, (receivedBytes) => {
+            const now = Date.now();
+            if (now - last < 250) return;
+            last = now;
+            const received = done + receivedBytes;
+            send({ key, type: 'progress', receivedBytes: received, totalBytes: Math.max(entry.approx_bytes, received) });
+          }, ac.signal);
+          done += statSync(dest).size;
+        }
+        send({ key, type: 'progress', receivedBytes: done, totalBytes: Math.max(entry.approx_bytes, done) });
+        send({ key, type: 'done' });
+        return true;
+      } catch (err) {
+        if (ac.signal.aborted) send({ key, type: 'cancelled' });
+        else send({ key, type: 'error', message: err instanceof Error ? err.message : String(err) });
+        return false;
+      } finally {
+        modelDownloads.delete(key);
+      }
+    },
+
+    async cancelModelDownload(key: string): Promise<void> {
+      modelDownloads.get(key)?.abort();
+    },
+
     chooseTextSource: (kind: 'file' | 'folder') => deps.chooseTextSource(kind),
 
     /** Stops downloads and the engine gracefully (used when the app quits). */
     shutdown: () => {
-      for (const ac of downloads.values()) ac.abort();
+      for (const ac of [...downloads.values(), ...modelDownloads.values()]) ac.abort();
       return stopEngine();
     },
 

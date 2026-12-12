@@ -8,13 +8,15 @@ import { createHandlers, type EngineLike, type HandlerDeps } from '../../src/mai
 import type { EngineOptions } from '../../src/main/engine';
 import type { CommandRunner } from '../../src/main/runner';
 import type { DownloadableDataset } from '../../src/shared/catalog';
-import type { DatasetEvent, EngineState, InstallEvent, PresetSummary } from '../../src/shared/types';
+import { REQUIRED_ENGINE_VERSION, type DatasetEvent, type EngineState, type InstallEvent, type PresetSummary } from '../../src/shared/types';
 
 const preset = (key: string, name: string, params: number, status: 'fits' | 'tight' | 'too_big'): PresetSummary => ({
   key, name, params, blurb: '', batch_size: 4, block_size: 32,
   fit: { status, needed_bytes: 1, available_bytes: 2, reason: 'r' },
 });
 const PRESETS = [preset('tiny', 'Tiny', 1e6, 'fits'), preset('small', 'Small', 11e6, 'fits'), preset('medium', 'Medium', 55e6, 'too_big')];
+
+let openModels: unknown[] = [];
 
 class FakeEngine implements EngineLike {
   state: EngineState = { status: 'stopped' };
@@ -27,6 +29,7 @@ class FakeEngine implements EngineLike {
     if (this.state.status !== 'ready') return { status: 503, data: { error: 'Engine is not running.' } as T };
     if (path === '/presets') return { status: 200, data: PRESETS as T };
     if (path === '/hardware') return { status: 200, data: { device: 'cpu' } as T };
+    if (path.startsWith('/open-models')) return { status: 200, data: openModels as T };
     return { status: 200, data: { path } as T };
   }
   subscribe() { return () => {}; }
@@ -59,7 +62,7 @@ function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: Instal
   if (opts.marker) {
     const marker = join(userDataDir, 'data', 'engine', 'engine.json');
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, JSON.stringify({ variant: typeof opts.marker === 'string' ? opts.marker : 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }));
+    writeFileSync(marker, JSON.stringify({ variant: typeof opts.marker === 'string' ? opts.marker : 'cpu', torchVersion: '2.9.0', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false, installedAt: 'x' }));
   }
   return { h: createHandlers(deps), engines, broadcasts, userDataDir };
 }
@@ -136,7 +139,7 @@ describe('IPC handlers', () => {
       install: async () => {
         const marker = join(dir, 'data', 'engine', 'engine.json');
         mkdirSync(dirname(marker), { recursive: true });
-        writeFileSync(marker, JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }));
+        writeFileSync(marker, JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false, installedAt: 'x' }));
         return true;
       },
     });
@@ -184,7 +187,9 @@ describe('IPC handlers', () => {
 });
 
 describe('datasets', () => {
-  const entry = (url: string): DownloadableDataset => ({ key: 'tiny', name: 'Tiny set', url, approxBytes: 10, blurb: '', license: '' });
+  const entry = (url: string): DownloadableDataset => ({
+    key: 'tiny', name: 'Tiny set', url, approxBytes: 10, blurb: '', license: '', folder: 'datasets', ext: '.txt',
+  });
   function server(stall = false): Promise<{ url: string; close: () => void }> {
     const srv = createServer((_q, res) => {
       res.writeHead(200, { 'Content-Length': '200000' });
@@ -227,8 +232,90 @@ describe('datasets', () => {
     expect(existsSync(join(userDataDir, 'data', 'workshop', 'datasets', 'tiny.txt'))).toBe(false);
   });
 
+  test("downloadDataset: a conversation set goes to the engine's chat folder", async () => {
+    const s = await server();
+    const dolly: DownloadableDataset = { ...entry(s.url), key: 'dolly', folder: 'chat', ext: '.jsonl' };
+    const { h, userDataDir } = setup({ catalog: [dolly] });
+    expect(await h.downloadDataset('dolly')).toBe(true);
+    s.close();
+    expect(readFileSync(join(userDataDir, 'data', 'workshop', 'chat', 'dolly.jsonl')).length).toBe(200000);
+  });
+
   test('chooseTextSource passes the kind through', async () => {
     const { h } = setup();
     expect(await h.chooseTextSource('folder')).toBe('/chosen-folder');
+  });
+});
+
+
+describe('open-model downloads', () => {
+  const SIZES: Record<string, number> = { 'config.json': 100, 'model.safetensors': 300000, 'tokenizer.json': 5000 };
+  /** Serves the three files; `fail` names a file whose transfer is cut off half-way. */
+  function server(fail?: string, stall?: string): Promise<{ base: string; close: () => void }> {
+    const srv = createServer((q, res) => {
+      const name = (q.url ?? '').split('/').pop() ?? '';
+      const size = SIZES[name];
+      if (size === undefined) return void res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Length': String(size) });
+      if (name === fail) {
+        res.write(Buffer.alloc(size / 2, 'm'));
+        setTimeout(() => res.destroy(), 50);
+      } else if (name === stall) res.write(Buffer.alloc(1000, 'm'));
+      else res.end(Buffer.alloc(size, 'm'));
+    });
+    return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({
+      base: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+      close: () => (srv.closeAllConnections(), srv.close()),
+    })));
+  }
+  const catalogEntry = (base: string) => ({
+    key: 'smollm2-135m', name: 'SmolLM2 135M', approx_bytes: 305100,
+    files: Object.keys(SIZES).map((name) => ({ name, url: `${base}/HuggingFaceTB/SmolLM2-135M/resolve/main/${name}` })),
+  });
+  const modelEvents = (b: [string, unknown][]) => b.filter(([c]) => c === 'model-event').map(([, e]) => e as DatasetEvent);
+  const folder = (userDataDir: string) => join(userDataDir, 'data', 'workshop', 'models', 'smollm2-135m');
+
+  async function ready(base: string) {
+    openModels = [catalogEntry(base)];
+    const s = setup({ marker: true });
+    await s.h.startEngineIfInstalled();
+    return s;
+  }
+
+  test('downloads every file, with growing progress, then done', async () => {
+    const srv = await server();
+    const { h, broadcasts, userDataDir } = await ready(srv.base);
+    expect(await h.downloadOpenModel('smollm2-135m')).toBe(true);
+    srv.close();
+    for (const [name, size] of Object.entries(SIZES)) expect(readFileSync(join(folder(userDataDir), name)).length).toBe(size);
+    const ev = modelEvents(broadcasts);
+    expect(ev.at(-1)).toEqual({ key: 'smollm2-135m', type: 'done' });
+    const received = ev.flatMap((e) => (e.type === 'progress' ? [e.receivedBytes] : []));
+    expect(received.length).toBeGreaterThan(0);
+    expect(received).toEqual([...received].sort((a, b) => a - b));
+  });
+
+  test('a cut-off file leaves the finished ones, no .part, and an error event', async () => {
+    const srv = await server('model.safetensors');
+    const { h, broadcasts, userDataDir } = await ready(srv.base);
+    expect(await h.downloadOpenModel('smollm2-135m')).toBe(false);
+    srv.close();
+    expect(existsSync(join(folder(userDataDir), 'config.json'))).toBe(true);
+    expect(existsSync(join(folder(userDataDir), 'model.safetensors'))).toBe(false);
+    expect(existsSync(join(folder(userDataDir), 'model.safetensors.part'))).toBe(false);
+    expect(modelEvents(broadcasts).at(-1)?.type).toBe('error');
+  });
+
+  test('a second call for the same model while one runs resolves false; cancel stops it', async () => {
+    const srv = await server(undefined, 'model.safetensors');
+    const { h, broadcasts, userDataDir } = await ready(srv.base);
+    const first = h.downloadOpenModel('smollm2-135m');
+    while (!existsSync(join(folder(userDataDir), 'model.safetensors.part'))) await new Promise((r) => setTimeout(r, 20));
+    expect(await h.downloadOpenModel('smollm2-135m')).toBe(false);
+    await h.cancelModelDownload('smollm2-135m');
+    expect(await first).toBe(false);
+    srv.close();
+    expect(modelEvents(broadcasts).at(-1)).toEqual({ key: 'smollm2-135m', type: 'cancelled' });
+    expect(existsSync(join(folder(userDataDir), 'model.safetensors.part'))).toBe(false);
   });
 });

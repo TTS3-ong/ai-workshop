@@ -92,8 +92,10 @@ export interface LauncherState {
   canTrainUpTo: { name: string; params: number } | null;
 }
 
-/** The API the UI gets as window.aiw (from the preload script). */
-/** Progress of a dataset download (Data step). */
+/** The engine version this app needs. An installed engine of another version is set up again. */
+export const REQUIRED_ENGINE_VERSION = '0.2.0';
+
+/** Progress of a dataset or open-model download. */
 export type DatasetEvent =
   | { key: string; type: 'progress'; receivedBytes: number; totalBytes: number | null }
   | { key: string; type: 'done' }
@@ -122,6 +124,10 @@ export interface AiwApi {
   /** Ask the user for their own text: one .txt file, or a folder of them. */
   chooseTextSource(kind: 'file' | 'folder'): Promise<string | null>;
   onDatasetEvent(cb: (e: DatasetEvent) => void): () => void;
+  /** Download an open model's files (fine-tuning step). Resolves true when every file is complete. */
+  downloadOpenModel(key: string): Promise<boolean>;
+  cancelModelDownload(key: string): Promise<void>;
+  onModelEvent(cb: (e: DatasetEvent) => void): () => void;
   /** Show and focus the launcher window (e.g. to restart a stopped engine). */
   showLauncher(): Promise<void>;
 }

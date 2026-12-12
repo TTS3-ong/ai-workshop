@@ -36,12 +36,14 @@ interface TestHooks {
   nextChosenPath: string | null;
   /** Replaces catalog download URLs, by dataset key. */
   datasetUrls: Record<string, string>;
+  /** Replaces https://huggingface.co in open-model file URLs. */
+  openModelBaseUrl: string | null;
   enginePid: () => number | undefined;
   shutdown: () => Promise<void>;
 }
 const testHooks: TestHooks | null =
   process.env.AIW_E2E === '1' && !app.isPackaged
-    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, enginePid: () => undefined, shutdown: async () => {} }
+    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {} }
     : null;
 if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
 
@@ -93,6 +95,7 @@ function registerIpc(h: Handlers) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
     'chooseDataDir', 'engineRequest', 'openWorkshop', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
+    'downloadOpenModel', 'cancelModelDownload',
   ] as const;
   for (const name of simple) {
     ipcMain.handle(`aiw:${name}`, (_e, ...args: unknown[]) => (h[name] as (...a: unknown[]) => unknown)(...args));
@@ -134,6 +137,7 @@ app.whenReady().then(async () => {
     platform: process.platform,
     arch: process.arch,
     env: { torchIndexUrl: process.env.AIW_TORCH_INDEX_URL, enginePython: process.env.AIW_ENGINE_PYTHON },
+    openModelBaseUrl: () => testHooks?.openModelBaseUrl ?? null,
     engineFactory: (o) => new EngineProcess(o),
     installerFactory: (d) => new Installer(d),
     chooseFolder: async () => {
