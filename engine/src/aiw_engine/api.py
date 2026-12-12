@@ -354,6 +354,7 @@ def create_app(
     # At most one model kept for text generation: run_id -> (checkpoint signature, device, model)
     model_cache: dict[str, tuple[tuple[int, int], str, GPT]] = {}
     app.state.model_cache = model_cache
+    model_load_lock = threading.Lock()
     app.state.manager = manager
 
     # One-entry caches, so live previews don't reload text or retrain BPE on every keystroke.
@@ -659,22 +660,26 @@ def create_app(
         return run.summary()
 
     def load_for_generation(run: Run, device: str):
-        """The run's model (kept in a one-model cache) and its tokenizer."""
-        st = run.checkpoint_path.stat()
-        sig = (st.st_mtime_ns, st.st_size)
-        cached = model_cache.get(run.id)
-        if cached is None or cached[0] != sig or cached[1] != device:
-            model_cache.clear()
-            ckpt = run.load_checkpoint()
-            if "open_model" in ckpt:
-                model, _ = load_open_model(data_dir, ckpt["open_model"], ckpt.get("block_size", 512))
-            else:
-                model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
-            model.load_state_dict(ckpt["model"])
-            del ckpt
-            model.to(device).eval()
-            model_cache[run.id] = (sig, device, model)
-        return model_cache[run.id][2], load_tokenizer(run.dir / "tokenizer.json")
+        """The run's model (kept in a one-model cache) and its tokenizer.
+
+        Loads happen one at a time, so two bots compared side by side never load at once.
+        """
+        with model_load_lock:
+            st = run.checkpoint_path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+            cached = model_cache.get(run.id)
+            if cached is None or cached[0] != sig or cached[1] != device:
+                model_cache.clear()
+                ckpt = run.load_weights()
+                if "open_model" in ckpt:
+                    model, _ = load_open_model(data_dir, ckpt["open_model"], ckpt.get("block_size", 512))
+                else:
+                    model = GPT(ModelConfig.from_dict(ckpt["model_cfg"]))
+                model.load_state_dict(ckpt["model"])
+                del ckpt
+                model.to(device).eval()
+                cached = model_cache[run.id] = (sig, device, model)
+            return cached[2], load_tokenizer(run.dir / "tokenizer.json")
 
     def generation_failed(exc: Exception) -> None:
         """Turn a failure while writing text into a clear 409 (the caller re-raises anything else)."""

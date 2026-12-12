@@ -141,6 +141,13 @@ class Run:
         # weights_only=False: these files are written by this app only.
         return torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
 
+    def load_weights(self) -> dict:
+        """The checkpoint, memory-mapped: only the parts that are used (the model) are read.
+
+        The optimizer state, several times the model's size, stays on disk.
+        """
+        return torch.load(self.checkpoint_path, map_location="cpu", weights_only=False, mmap=True)
+
 
 class RunStore:
     def __init__(self, root: Path):

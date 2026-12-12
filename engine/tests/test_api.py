@@ -607,3 +607,38 @@ def test_open_model_run_refusals(open_client, monkeypatch):
     with TestClient(create_app(Path(open_client.app.state.data_dir)), base_url=BASE) as c:
         r = c.post("/open-models/smollm2-135m/runs", json=body)
     assert r.status_code == 400 and r.json()["error"].startswith("This model is too big for this machine: needs ~")
+
+
+def test_chat_models_load_one_at_a_time(client, monkeypatch):
+    """Two bots compared side by side must not both be loaded into memory at once."""
+    import threading
+    import time
+
+    from aiw_engine.runs import Run
+
+    a, b = tiny_parent(client), tiny_parent(client)
+    client.app.state.model_cache.clear()
+    active, most = [0], [0]
+    lock = threading.Lock()
+    load = Run.load_weights
+
+    def slow_load(self):
+        with lock:
+            active[0] += 1
+            most[0] = max(most[0], active[0])
+        time.sleep(0.3)
+        try:
+            return load(self)
+        finally:
+            with lock:
+                active[0] -= 1
+
+    monkeypatch.setattr(Run, "load_weights", slow_load)
+    msgs = {"messages": [{"role": "user", "content": "Hi"}], "max_new_tokens": 5}
+    codes: list[int] = []
+    threads = [threading.Thread(target=lambda rid=rid: codes.append(client.post(f"/runs/{rid}/chat", json=msgs).status_code)) for rid in (a, b)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert codes == [200, 200] and most[0] == 1

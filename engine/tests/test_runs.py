@@ -80,3 +80,30 @@ def test_truncate_after_drops_later_rows(tmp_path):
     r.truncate_after(20)
     assert [m["step"] for m in r.metrics()] == [0, 10, 20]
     assert [m["step"] for m in r.samples()] == [0, 10, 20]
+
+
+def test_load_weights_does_not_read_the_optimizer_state(tmp_path):
+    """Opening a model to chat must not pull the (much larger) optimizer state into memory."""
+    import subprocess
+    import sys
+
+    import torch
+
+    from aiw_engine.runs import RunStore
+
+    run = RunStore(tmp_path / "runs").create("big", {})
+    run.save_checkpoint({"model": {"w": torch.zeros(10)}, "optimizer": {"m": torch.zeros(400 * 2**20 // 4)}})
+    script = f"""
+import resource
+from pathlib import Path
+import torch
+from aiw_engine.runs import RunStore
+run = RunStore(Path({str(tmp_path / 'runs')!r})).get({run.id!r})
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+weights = run.load_weights()["model"]
+assert weights["w"].shape == (10,)
+print((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) // 1024)
+"""
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    grown_mb = int(out.stdout.strip().splitlines()[-1])
+    assert grown_mb < 100, f"loading the weights grew memory by {grown_mb} MB"
