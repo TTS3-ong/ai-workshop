@@ -7,7 +7,9 @@ never reaches the network: the offline switches below are set before
 
 from __future__ import annotations
 
+import inspect
 import json
+from collections.abc import Iterator
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,7 +105,7 @@ class OpenCausalLM(nn.Module):
         return self._block_size
 
     def forward(self, idx: torch.Tensor, targets: torch.Tensor | None = None):
-        logits = self.hf(input_ids=idx).logits
+        logits = self.hf(input_ids=idx, use_cache=False).logits
         loss = None
         if targets is not None:
             loss = F.cross_entropy(logits.view(-1, logits.size(-1)).float(), targets.view(-1), ignore_index=-100)
@@ -116,6 +118,31 @@ class OpenCausalLM(nn.Module):
             logits, _ = self(idx[:, -self.block_size:])
             idx = torch.cat((idx, sample_next(logits[:, -1, :].float(), temperature, top_k)), dim=1)
         return idx
+
+    @torch.no_grad()
+    def stream(self, idx: torch.Tensor, max_new_tokens: int, temperature: float = 1.0,
+               top_k: int | None = None) -> Iterator[int]:
+        """Yield new token ids one at a time, reusing the model's cache so each step reads one token.
+
+        When the context is full, it starts again from the newest half of the window.
+        """
+        # transformers renamed past_key_values to cache; use whichever this version takes.
+        key = "cache" if "cache" in inspect.signature(self.hf.forward).parameters else "past_key_values"
+        window = idx[:, -self.block_size:]
+        past, fed, nxt = None, 0, None
+        for _ in range(max_new_tokens):
+            if past is None:
+                out = self.hf(input_ids=window, use_cache=True, logits_to_keep=1)
+                fed = window.shape[1]
+            else:
+                out = self.hf(input_ids=nxt, use_cache=True, logits_to_keep=1, **{key: past})
+                fed += 1
+            past = getattr(out, key)
+            nxt = sample_next(out.logits[:, -1, :].float(), temperature, top_k)
+            yield int(nxt)
+            window = torch.cat((window, nxt), dim=1)[:, -self.block_size:]
+            if fed + 1 > self.block_size:
+                window, past = window[:, -(self.block_size // 2):], None
 
 
 def load_open_model(data_dir: Path, key: str, block_size: int = BLOCK_SIZE) -> tuple[OpenCausalLM, BPETokenizer]:

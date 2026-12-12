@@ -12,6 +12,8 @@ label -100, which the loss ignores, so the model learns to answer, not to ask.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from functools import partial
 import re
 from pathlib import Path
 
@@ -199,6 +201,14 @@ def fit_prompt(ids: list[int], room: int) -> list[int]:
     return ids[-max(1, room):]
 
 
+def _stream(model, idx: torch.Tensor, max_new_tokens: int, temperature: float,
+            top_k: int | None) -> Iterator[int]:
+    """New token ids one at a time, for models without a stream of their own."""
+    for _ in range(max_new_tokens):
+        idx = model.generate(idx, 1, temperature=temperature, top_k=top_k)
+        yield int(idx[0, -1])
+
+
 @torch.no_grad()
 def write_reply(model, tok: Tokenizer, prompt: str, max_new_tokens: int, temperature: float,
                 top_k: int | None, device: str) -> str:
@@ -207,10 +217,10 @@ def write_reply(model, tok: Tokenizer, prompt: str, max_new_tokens: int, tempera
     room = max(model.block_size - max_new_tokens, model.block_size // 2)
     start = fit_prompt(tok.encode(prompt), room) or [0]
     idx = torch.tensor([start], dtype=torch.long, device=device)
+    stream = getattr(model, "stream", None) or partial(_stream, model)
     new: list[int] = []
-    for _ in range(max_new_tokens):
-        idx = model.generate(idx, 1, temperature=temperature, top_k=top_k)
-        new.append(int(idx[0, -1]))
+    for token in stream(idx, max_new_tokens, temperature=temperature, top_k=top_k):
+        new.append(token)
         if END in tok.decode(new):
             break
     return cut_reply(tok.decode(new))

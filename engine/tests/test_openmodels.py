@@ -1,3 +1,4 @@
+import functools
 import os
 import shutil
 import sys
@@ -63,3 +64,51 @@ def test_tiny_open_model_loads_trains_and_generates(data_dir):
     assert torch.isfinite(loss)
     out = model.generate(x[:1, :5], 3, temperature=1.0, top_k=10)
     assert out.shape == (1, 8)
+
+
+def _count_tokens_fed(model) -> list[int]:
+    """Record how many new tokens each call of the Hugging Face model is given."""
+    fed: list[int] = []
+    forward = model.hf.forward
+
+    @functools.wraps(forward)  # keeps the signature, so the model's cache argument is found
+    def counting(*args, **kwargs):
+        fed.append(int(kwargs["input_ids"].shape[1]))
+        return forward(*args, **kwargs)
+
+    model.hf.forward = counting
+    return fed
+
+
+def test_open_model_reply_feeds_one_token_per_step_after_the_prompt(data_dir):
+    from aiw_engine.chat import write_reply
+    from aiw_engine.openmodels import load_open_model
+
+    model, tok = load_open_model(data_dir, "smollm2-135m")
+    fed = _count_tokens_fed(model)
+    write_reply(model, tok, "User: hello there\n\nAssistant: ", 20, 1.0, None, "cpu")
+    assert len(fed) >= 2
+    assert fed[0] > 1 and all(n == 1 for n in fed[1:])
+
+
+def test_cached_stream_matches_uncached_generation(data_dir):
+    from aiw_engine.openmodels import load_open_model
+
+    model, tok = load_open_model(data_dir, "smollm2-135m")
+    start = torch.tensor([tok.encode("User: hello there\n\nAssistant: ")], dtype=torch.long)
+    plain = model.generate(start, 12, temperature=1.0, top_k=1)[0, start.shape[1]:].tolist()
+    assert list(model.stream(start, 12, temperature=1.0, top_k=1)) == plain
+
+
+def test_stream_never_feeds_more_than_the_context(data_dir):
+    from aiw_engine.openmodels import load_open_model
+
+    model, _ = load_open_model(data_dir, "smollm2-135m")
+    fed = _count_tokens_fed(model)
+    start = torch.randint(1, 250, (1, 100))
+    out = list(model.stream(start, 200, temperature=1.0, top_k=5))
+    assert len(out) == 200
+    seen = 0
+    for n in fed:  # re-primes start a fresh window, which itself fits
+        seen = n if n > 1 else seen + 1
+        assert seen <= model.block_size
