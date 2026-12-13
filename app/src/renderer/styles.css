@@ -339,6 +339,8 @@ details > summary { cursor: pointer; font-weight: 500; }
 .runs-table tr:last-child td, .compare-table tr:last-child td, .compare-table tr:last-child th { border-bottom: none; }
 .runs-table input[type='checkbox'] { accent-color: var(--text); }
 .runs-table button { padding: 4px 12px; }
+/* The buttons stay in view when the table scrolls sideways. */
+.runs-table th:last-child, .runs-table td:last-child { position: sticky; right: 0; background: var(--panel); }
 .compare-table thead th { color: var(--text); }
 .compare-table tbody th { color: var(--muted); }
 .compare-table .swatch { display: inline-block; width: 12px; height: 3px; border-radius: 0; vertical-align: middle; }
@@ -422,8 +424,8 @@ mark {
   stroke: var(--text);
   stroke-width: 1.5;
   stroke-linecap: round;
-  stroke-dasharray: 8 200;
-  stroke-dashoffset: 8;
+  stroke-dasharray: 5 200;
+  stroke-dashoffset: 5;
   filter: drop-shadow(0 0 2px rgba(242, 242, 242, 0.8));
   animation: neuron-pulse var(--pulse) linear infinite;
 }
