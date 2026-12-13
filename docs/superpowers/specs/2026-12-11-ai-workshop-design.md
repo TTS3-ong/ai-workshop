@@ -164,3 +164,15 @@ A left sidebar with the steps; each step has **Learn** (short explanation with a
 1. **Both chatbot tracks.** Main path: build and train a model from scratch (section 7.4). Second track: download a small open model (~135M–500M, sized by the hardware check) and fine-tune it into a chatbot, with an explanation of how this differs from building it yourself. Both end in the same Chat step, so the two bots can be compared.
 2. **All operating systems equally:** Windows, macOS and Linux are all first-class targets. Installers for all three are built in GitHub Actions. This session can only run and test on Linux, so Windows and macOS builds get tested by the user.
 3. **The code lives in a new GitHub repository**, `ai-workshop`.
+
+## 11. Later (asked for by the user, not yet planned)
+
+1. **A new look in the style of OpenCode's website** (opencode.ai), which the user likes. It replaces the current ink-blue and amber palette and IBM Plex Sans in both windows. What the style means here:
+   - a near-black background with white and grey text;
+   - a monospaced font for headings and navigation;
+   - navigation written as `[1] Docs`, and as `[ ]` / `[-]` checkbox marks for the current item;
+   - small grey section labels;
+   - square white buttons with black text, no rounded corners;
+   - flat dark cards with little decoration.
+
+   Only the style is taken: not OpenCode's logo, name or artwork. This comes after plan 5 (installers and updates).
