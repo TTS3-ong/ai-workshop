@@ -187,10 +187,12 @@ describe('marker helpers', () => {
   });
 
   test('needsInstall: missing marker or an engine of another version', () => {
-    const m = { variant: 'cpu', torchVersion: '2', engineVersion: '0.2.0', cuda: false, mps: false, installedAt: 'x' };
+    const m = { variant: 'cpu', torchVersion: '2', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false, installedAt: 'x' };
     expect(needsInstall(null)).toBe(true);
     expect(needsInstall({ ...m, engineVersion: '0.1.0' })).toBe(true);
     expect(needsInstall(m)).toBe(false);
-    expect(REQUIRED_ENGINE_VERSION).toBe('0.2.0');
+    // An app update reinstalls the engine only when this changes: it must match the engine it ships.
+    const engineInit = readFileSync(join(__dirname, '../../../engine/src/aiw_engine/__init__.py'), 'utf8');
+    expect(REQUIRED_ENGINE_VERSION).toBe(/__version__ = "([^"]+)"/.exec(engineInit)?.[1]);
   });
 });
