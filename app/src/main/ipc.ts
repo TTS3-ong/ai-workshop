@@ -5,7 +5,7 @@ import type { DownloadableDataset } from '../shared/catalog';
 import {
   REQUIRED_ENGINE_VERSION,
   type DatasetEvent, type EngineMarker, type EngineResponse, type EngineState, type InstallEvent, type InstallStep,
-  type LauncherState, type PresetSummary, type Settings, type ValidationResult,
+  type LauncherState, type PresetSummary, type Settings, type SharePathKind, type ValidationResult,
 } from '../shared/types';
 import type { EngineOptions } from './engine';
 import { downloadFile } from './download';
@@ -47,6 +47,7 @@ export interface HandlerDeps {
   fetch: typeof fetch;
   catalog: () => DownloadableDataset[];
   chooseTextSource: (kind: 'file' | 'folder') => Promise<string | null>;
+  chooseSharePath: (kind: SharePathKind, defaultName?: string) => Promise<string | null>;
 }
 
 function diskFree(dir: string): number {
@@ -332,6 +333,8 @@ export function createHandlers(deps: HandlerDeps) {
     },
 
     chooseTextSource: (kind: 'file' | 'folder') => deps.chooseTextSource(kind),
+
+    chooseSharePath: (kind: SharePathKind, defaultName?: string) => deps.chooseSharePath(kind, defaultName),
 
     /** Stops downloads and the engine gracefully (used when the app quits). */
     shutdown: () => {

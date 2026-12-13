@@ -219,6 +219,8 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 .error-text { color: var(--error); margin: 0; }
 .close-apps { margin: 12px 0 0; }
 .row-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.run-buttons { white-space: nowrap; }
+.run-buttons button + button { margin-left: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -412,3 +414,22 @@ mark {
 .conversation li.bot { align-self: flex-start; background: var(--ink); border: 1px solid var(--line); border-bottom-left-radius: 0; }
 .conversation li.thinking { align-self: flex-start; padding-left: 4px; }
 .chat .field.stacked textarea { width: 100%; resize: vertical; }
+
+/* Neuron animation while training: decoration only. */
+.neuron-anim { flex: none; transition: opacity 600ms ease; }
+.neuron-anim .link { stroke: var(--line); stroke-width: 1; }
+.neuron-anim .pulse {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 8 200;
+  stroke-dashoffset: 8;
+  filter: drop-shadow(0 0 2px rgba(242, 242, 242, 0.8));
+  animation: neuron-pulse var(--pulse) linear infinite;
+}
+.neuron-anim .node { fill: var(--panel); stroke: var(--muted); stroke-width: 1; animation: neuron-node var(--pulse) ease-in-out infinite; }
+.neuron-anim.paused * { animation-play-state: paused; }
+.neuron-anim.finished { opacity: 0; }
+@keyframes neuron-pulse { 60%, 100% { stroke-dashoffset: -100; } }
+@keyframes neuron-node { 0%, 100% { fill: var(--panel); } 15% { fill: var(--text); } }
+.run-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }

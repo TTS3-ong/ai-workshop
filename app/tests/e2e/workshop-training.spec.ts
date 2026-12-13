@@ -51,8 +51,10 @@ test('pause, resume and end a run', async () => {
   await toTraining(w);
   await start(w, 100000);
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(w.locator('svg.neuron-anim.running')).toBeVisible();
   await w.getByRole('button', { name: 'Pause' }).click();
   await expect(w.getByText('Paused', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(w.locator('svg.neuron-anim.paused')).toBeVisible();
   await w.getByRole('button', { name: 'Resume' }).click();
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });
   await w.getByRole('button', { name: 'End training' }).click();

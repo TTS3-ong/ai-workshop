@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { SharePathKind } from '../../shared/types';
 import { formatParams } from '../format';
 import { useDraft, useGoTo } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
+import { aiwFileName, importedMessage } from './share';
 import { StepFrame } from './StepFrame';
 
 interface RunRow {
@@ -9,6 +11,7 @@ interface RunRow {
   name: string;
   status: 'created' | 'running' | 'paused' | 'finished' | 'error';
   created_at: string;
+  has_checkpoint: boolean;
   size_name: string | null;
   params: number | null;
   kind?: 'pretrain' | 'chat' | 'open';
@@ -184,14 +187,54 @@ export function RunsView() {
   const [checked, setChecked] = useState<string[]>([]);
   const [compared, setCompared] = useState<string[] | null>(null);
 
-  useEffect(() => {
-    void window.aiw.engineRequest<RunRow[] & { error?: string }>('GET', '/runs').then((r) => {
-      if (r.status === 200 && Array.isArray(r.data)) setRuns(r.data);
-      else {
-        setError((r.data as { error?: string } | null)?.error ?? 'The runs could not be loaded.');
-        setRuns([]);
-      }
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const [sharing, setSharing] = useState(false);
+
+  async function loadRuns() {
+    const r = await window.aiw.engineRequest<RunRow[] & { error?: string }>('GET', '/runs');
+    if (r.status === 200 && Array.isArray(r.data)) setRuns(r.data);
+    else {
+      setError((r.data as { error?: string } | null)?.error ?? 'The runs could not be loaded.');
+      setRuns((old) => old ?? []);
+    }
+  }
+
+  /** Ask for a path, then send it to the engine; says how it went. */
+  async function share(
+    kind: SharePathKind,
+    defaultName: string | undefined,
+    request: (path: string) => Promise<{ status: number; data: unknown }>,
+    done: (data: unknown, path: string) => string,
+  ) {
+    const path = await window.aiw.chooseSharePath(kind, defaultName);
+    if (!path) return;
+    setSharing(true);
+    setNotice(null);
+    try {
+      const r = await request(path);
+      if (r.status === 200) setNotice({ text: done(r.data, path), error: false });
+      else setNotice({ text: (r.data as { error?: string } | null)?.error ?? 'That did not work. Try again.', error: true });
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  const exportAiw = (r: RunRow) =>
+    share('save-aiw', aiwFileName(r.name), (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export`, { path }),
+      (_d, path) => `Saved ${r.name} to ${path}. Send this file to a friend: they open it with Import.`);
+
+  const exportHf = (r: RunRow) =>
+    share('hf-folder', undefined, (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export-hf`, { path }),
+      (_d, path) => `Saved ${r.name} for Hugging Face in ${path}. Upload the files in that folder to a new model on huggingface.co.`);
+
+  const importAiw = () =>
+    share('open-aiw', undefined, (path) => window.aiw.engineRequest('POST', '/runs/import', { path }), (data) => {
+      void loadRuns();
+      return importedMessage(data as { name: string; needs_model: { key: string; name: string } | null });
     });
+
+  useEffect(() => {
+    void loadRuns();
     void window.aiw.engineRequest<{ source: string; name: string }[]>('GET', '/datasets').then((r) => {
       if (r.status === 200 && Array.isArray(r.data)) setNames(Object.fromEntries(r.data.map((d) => [d.source, d.name])));
     });
@@ -224,6 +267,18 @@ export function RunsView() {
   return (
     <StepFrame title="Runs" learn={learn}>
       {error && <p className="error-text">{error}</p>}
+      <div className="row-actions">
+        <button disabled={sharing} onClick={() => void importAiw()}>
+          Import a model
+        </button>
+        <span className="muted small">Open an .aiw file a friend shared with you.</span>
+      </div>
+      {sharing && <p className="muted">Working on it… Big models take a while.</p>}
+      {notice && (
+        <p className={notice.error ? 'error-text' : 'muted'} role={notice.error ? 'alert' : 'status'}>
+          {notice.text}
+        </p>
+      )}
       {runs === null ? (
         <p className="muted">Loading the runs…</p>
       ) : runs.length === 0 ? (
@@ -270,8 +325,18 @@ export function RunsView() {
                       <td>{tokenizerOf(r)}</td>
                       <td>{STATUS[r.status] ?? r.status}</td>
                       <td className="muted">{formatDate(r.created_at)}</td>
-                      <td>
+                      <td className="run-buttons">
                         <button onClick={() => open(r.id)}>Open</button>
+                        {r.has_checkpoint && r.status !== 'running' && (
+                          <>
+                            <button disabled={sharing} aria-label={`Export ${r.name}`} onClick={() => void exportAiw(r)}>
+                              Export
+                            </button>
+                            <button disabled={sharing} aria-label={`Export ${r.name} for Hugging Face`} onClick={() => void exportHf(r)}>
+                              Hugging Face
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );

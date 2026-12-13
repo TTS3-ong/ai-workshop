@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { formatGB } from '../format';
 import { useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
+import { NeuronAnim, isLearning } from './NeuronAnim';
 import { formatDuration, liveFromDetail, reduceLive, timeLeftSeconds, type Live, type RunDetail } from './training';
 
 /** Open-model runs have no settings.model: their context is 512 tokens. */
@@ -168,8 +169,15 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   return (
     <>
       <div className="card">
-        <h3>{detail.name}</h3>
-        <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
+        <div className="run-head">
+          <div>
+            <h3>{detail.name}</h3>
+            <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
+          </div>
+          {(live.status === 'running' || live.status === 'paused' || live.status === 'finished') && (
+            <NeuronAnim state={live.status} fast={isLearning(live.evals)} />
+          )}
+        </div>
         <section className="train-progress" aria-label="Training progress">
           <progress max={live.maxSteps} value={live.step} />
           <p>

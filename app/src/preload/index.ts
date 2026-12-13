@@ -42,6 +42,7 @@ const api: AiwApi = {
   downloadDataset: (key) => invoke('downloadDataset', key),
   cancelDownload: (key) => invoke('cancelDownload', key),
   chooseTextSource: (kind) => invoke('chooseTextSource', kind),
+  chooseSharePath: (kind, defaultName) => invoke('chooseSharePath', kind, defaultName),
   onDatasetEvent: (cb) => listen<DatasetEvent>('aiw:dataset-event', cb),
   downloadOpenModel: (key) => invoke('downloadOpenModel', key),
   cancelModelDownload: (key) => invoke('cancelModelDownload', key),

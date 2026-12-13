@@ -105,7 +105,7 @@ function registerIpc(h: Handlers, u: Updates) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
     'chooseDataDir', 'engineRequest', 'openWorkshop', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
-    'downloadOpenModel', 'cancelModelDownload',
+    'downloadOpenModel', 'cancelModelDownload', 'chooseSharePath',
   ] as const;
   for (const name of simple) {
     ipcMain.handle(`aiw:${name}`, (_e, ...args: unknown[]) => (h[name] as (...a: unknown[]) => unknown)(...args));
@@ -182,6 +182,24 @@ app.whenReady().then(async () => {
         kind === 'file'
           ? { properties: ['openFile'], filters: [{ name: 'Text files', extensions: ['txt'] }] }
           : { properties: ['openDirectory'] },
+      );
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    chooseSharePath: async (kind, defaultName) => {
+      if (testHooks && testHooks.nextChosenPath !== null) {
+        const p = testHooks.nextChosenPath;
+        testHooks.nextChosenPath = null;
+        return p;
+      }
+      const aiw = [{ name: 'AI Workshop models', extensions: ['aiw'] }];
+      if (kind === 'save-aiw') {
+        const r = await dialog.showSaveDialog({ defaultPath: defaultName, filters: aiw });
+        return r.canceled ? null : (r.filePath ?? null);
+      }
+      const r = await dialog.showOpenDialog(
+        kind === 'open-aiw'
+          ? { properties: ['openFile'], filters: aiw }
+          : { title: 'Choose an empty folder for the Hugging Face files', properties: ['openDirectory', 'createDirectory'] },
       );
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },

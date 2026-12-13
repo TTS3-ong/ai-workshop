@@ -66,6 +66,7 @@ function setup(opts: {
     fetch,
     catalog: () => opts.catalog ?? [],
     chooseTextSource: async (kind) => `/chosen-${kind}`,
+    chooseSharePath: async (kind, name) => `/share-${kind}-${name ?? ''}`,
   };
   if (opts.marker) {
     const marker = join(userDataDir, 'data', 'engine', 'engine.json');
@@ -274,7 +275,7 @@ describe('IPC handlers', () => {
       engineFactory: (o) => { const e = new FakeEngine(o); engines.push(e); return e; },
       installerFactory: () => ({ install: async () => true }),
       chooseFolder: async () => null, openWorkshopWindow: async () => {}, broadcast: () => {},
-      fetch, catalog: () => [], chooseTextSource: async () => null,
+      fetch, catalog: () => [], chooseTextSource: async () => null, chooseSharePath: async () => null,
     });
     expect((await h.getLauncherState()).needsInstall).toBe(false);
     await h.startEngineIfInstalled();
@@ -340,6 +341,12 @@ describe('datasets', () => {
   test('chooseTextSource passes the kind through', async () => {
     const { h } = setup();
     expect(await h.chooseTextSource('folder')).toBe('/chosen-folder');
+  });
+
+  test('chooseSharePath passes the kind and the suggested name through', async () => {
+    const { h } = setup();
+    expect(await h.chooseSharePath('save-aiw', 'Tiny.aiw')).toBe('/share-save-aiw-Tiny.aiw');
+    expect(await h.chooseSharePath('hf-folder')).toBe('/share-hf-folder-');
   });
 });
 
