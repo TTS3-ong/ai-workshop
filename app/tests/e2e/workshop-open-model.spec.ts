@@ -55,6 +55,7 @@ test('download an open model and fine-tune it at the batch size that fits', asyn
   await expect(w.getByLabel('Batch size')).toHaveValue('1');
   await expect(w.getByRole('region', { name: 'Conversation preview' }).locator('mark').first()).toBeVisible({ timeout: 30_000 });
   await w.getByLabel('Fine-tuning steps').fill('20');
+  await expect(w.getByText('This is a big model: close everything else before you start.')).toBeVisible();
   await w.getByRole('button', { name: 'Start fine-tuning' }).click();
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
   s.close();

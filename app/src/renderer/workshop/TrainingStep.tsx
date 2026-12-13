@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { CloseAppsWarning } from './CloseAppsWarning';
 import { useDraft } from './context';
 import type { Draft } from './draft';
 import { errorOf, LiveRun } from './LiveRun';
@@ -120,6 +121,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
           {error}
         </p>
       )}
+      <CloseAppsWarning params={model.params} />
       <div className="actions">
         <button className="primary" disabled={!ok || busy} onClick={() => void startTraining()}>
           {busy ? 'Starting…' : 'Start training'}

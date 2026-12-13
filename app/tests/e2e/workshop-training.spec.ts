@@ -30,6 +30,8 @@ async function stepNow(w: Page): Promise<number> {
 test('a short run trains live to the end', async () => {
   const { workshop: w, close } = await openWorkshop();
   await toTraining(w);
+  await expect(w.getByText(/^Close other programs before you start/)).toBeVisible();
+  await expect(w.getByText('This is a big model: close everything else before you start.')).toHaveCount(0);
   await start(w, 60);
   await expect(progress(w)).toContainText('Step 60 of 60', { timeout: 120_000 });
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });

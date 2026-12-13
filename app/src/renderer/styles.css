@@ -217,6 +217,7 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 .do h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 0; padding: 14px 16px; }
 .error-text { color: var(--error); margin: 0; }
+.close-apps { margin: 12px 0 0; }
 .row-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,6 +3,7 @@ import { DOWNLOADABLE } from '../../shared/catalog';
 import type { DatasetEvent, EngineResponse, PresetSummary } from '../../shared/types';
 import { formatBytes, formatParams } from '../format';
 import { ChatFormatDiagram } from './ChatFormatDiagram';
+import { CloseAppsWarning } from './CloseAppsWarning';
 import { useDraft } from './context';
 import { errorOf, LiveRun } from './LiveRun';
 import { FitLine } from './ModelStep';
@@ -19,6 +20,7 @@ export type RunRow = {
   has_checkpoint: boolean;
   created_at: string;
   settings: { train: { batch_size: number } };
+  params?: number | null;
 };
 type ChatDataset = { key: string; name: string; source: string; conversations: number; builtin: boolean; error?: string };
 type Segment = { text: string; trained: boolean };
@@ -196,6 +198,8 @@ export function FinetuneForm(props: {
   defaultName: string;
   defaultLr: string;
   defaultBatch: number;
+  /** The model's size, for the warning to close other programs; null when unknown. */
+  params: number | null;
   create: (body: FinetuneBody) => Promise<EngineResponse<{ id: string }>>;
   onStarted: (id: string) => void;
 }) {
@@ -287,6 +291,7 @@ export function FinetuneForm(props: {
             {error}
           </p>
         )}
+        <CloseAppsWarning params={props.params} />
         <div className="actions">
           <button className="primary" disabled={!ok || busy} onClick={() => void start()}>
             {busy ? 'Starting…' : 'Start fine-tuning'}
@@ -337,6 +342,7 @@ function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
         defaultName={`${parent.name} (chat)`}
         defaultLr="1e-4"
         defaultBatch={Math.min(parent.settings.train.batch_size, 16)}
+        params={parent.params ?? null}
         create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/runs/${parent.id}/finetune`, body)}
         onStarted={onStarted}
       />
@@ -404,6 +410,7 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
           defaultName={`${chosen.name} (chat)`}
           defaultLr="3e-5"
           defaultBatch={chosen.batch_size}
+          params={chosen.params}
           create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/open-models/${chosen.key}/runs`, body)}
           onStarted={onStarted}
         />
