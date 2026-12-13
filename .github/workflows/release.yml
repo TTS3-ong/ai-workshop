@@ -1,9 +1,11 @@
 name: Release
 
-# Pushing a tag v<version> builds the installers and publishes them as a release of this repository.
+# Pushing a tag v<version>, or "Run workflow" in the Actions tab, builds the installers and publishes them
+# as a release of this repository. Run from the Actions tab, the tag v<version> is created when the release is published.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write # create the release and upload the installers
@@ -14,17 +16,24 @@ env:
 jobs:
   draft:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check that the tag matches the app version
+      - name: Work out the tag and check that it matches the app version
+        id: tag
         working-directory: app
-        run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="v$(node -p "require('./package.json').version")"; fi
+          node scripts/check-version.mjs "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: >
-          gh release create "$GITHUB_REF_NAME" --draft
-          --title "AI Workshop ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+          gh release create "$TAG" --draft --target "$GITHUB_SHA"
+          --title "AI Workshop ${TAG#v}" --notes-file .github/release-notes.md
 
   build:
     needs: draft
@@ -54,10 +63,11 @@ jobs:
         run: npx electron-builder --${{ matrix.platform }} --publish always
 
   publish:
-    needs: build
+    needs: [draft, build]
     runs-on: ubuntu-latest
     steps:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false
