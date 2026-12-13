@@ -1,5 +1,9 @@
 import { expect, test, type ElectronApplication } from '@playwright/test';
+import { version as CURRENT } from '../../package.json';
 import { ENGINE_PYTHON, launchApp } from './launch';
+
+/** A version one minor step above the app's own. */
+const NEWER = CURRENT.replace(/^(\d+)\.(\d+)\.\d+$/, (_m, major, minor) => `${major}.${Number(minor) + 1}.0`);
 
 /** Put a fake electron-updater into the main process. It records its calls on globalThis.__fakeUpdates. */
 async function installFakeUpdater(app: ElectronApplication, opts: { version: string | null; checkError?: string }) {
@@ -36,16 +40,16 @@ async function installFakeUpdater(app: ElectronApplication, opts: { version: str
 test('a newer version is downloaded and installed after the engine has stopped', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
   await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
-  await installFakeUpdater(app, { version: '0.3.0' });
+  await installFakeUpdater(app, { version: NEWER });
 
   await launcher.getByRole('button', { name: 'Check for updates' }).click();
-  await expect(launcher.getByText('Version 0.3.0 is available. You have 0.2.0.')).toBeVisible();
+  await expect(launcher.getByText(`Version ${NEWER} is available. You have ${CURRENT}.`)).toBeVisible();
 
   await launcher.getByRole('button', { name: 'Download and install' }).click();
   await expect(launcher.getByRole('progressbar', { name: 'Update download' })).toBeVisible();
   await app.evaluate(() => (globalThis as any).__fakeUpdates.finishDownload());
   await expect(
-    launcher.getByText('Version 0.3.0 is ready to install. AI Workshop will close, install it and start again.'),
+    launcher.getByText(`Version ${NEWER} is ready to install. AI Workshop will close, install it and start again.`),
   ).toBeVisible();
 
   await launcher.getByRole('button', { name: 'Restart and install' }).click();
@@ -59,9 +63,9 @@ test('a newer version is downloaded and installed after the engine has stopped',
 
 test('the same version reports that the app is up to date', async () => {
   const { app, launcher } = await launchApp();
-  await installFakeUpdater(app, { version: '0.2.0' });
+  await installFakeUpdater(app, { version: CURRENT });
   await launcher.getByRole('button', { name: 'Check for updates' }).click();
-  await expect(launcher.getByText('You have the latest version (0.2.0).')).toBeVisible();
+  await expect(launcher.getByText(`You have the latest version (${CURRENT}).`)).toBeVisible();
   await app.close();
 });
 
