@@ -21,7 +21,9 @@ Only the style is taken: not OpenCode's logo, name or artwork.
 
 ## Non-goals
 
-- No change to what the app does, its texts or its layout beyond the look.
+- No change to what the app does, its texts or its layout beyond the look
+  (the one text change is the workshop sidebar heading, `ai workshop`, as in
+  the sketch).
 - No light mode.
 - No OpenCode logo, name or artwork.
 
