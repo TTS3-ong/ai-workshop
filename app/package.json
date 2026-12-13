@@ -10,7 +10,8 @@
     "build": "electron-vite build",
     "test": "vitest run",
     "e2e": "playwright test",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "fetch-uv": "node scripts/fetch-uv.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.1",

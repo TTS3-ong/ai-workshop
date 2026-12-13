@@ -8,3 +8,5 @@ app/out/
 app/test-results/
 app/playwright-report/
 app/tests/e2e/__screens__/
+app/vendor/
+app/dist/
