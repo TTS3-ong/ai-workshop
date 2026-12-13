@@ -682,3 +682,29 @@ def test_a_lowercase_parent_reads_conversations_and_chats_in_lowercase(client, m
     msg = {"messages": [{"role": "user", "content": "Hello"}], "max_new_tokens": 5}
     assert client.post(f"/runs/{rid}/chat", json=msg).status_code == 200
     assert prompts == ["user: hello\nassistant: "]
+
+
+def test_manager_lets_go_of_the_trainer_and_frees_memory_after_a_job(monkeypatch):
+    import gc
+    import weakref
+    from types import SimpleNamespace
+
+    import aiw_engine.api as api
+
+    released = []
+    monkeypatch.setattr(api, "release_device_memory", lambda: released.append(True))
+
+    class FakeTrainer:
+        run = SimpleNamespace(id="r1")
+
+        def run_loop(self, emit, should_stop):
+            emit({"type": "stopped", "step": 0})
+
+    trainer = FakeTrainer()
+    ref = weakref.ref(trainer)
+    manager = api.TrainingManager()
+    manager.start(trainer)
+    del trainer
+    manager.thread.join(5)
+    gc.collect()
+    assert ref() is None and released == [True]

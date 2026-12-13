@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import hmac
 import math
 import shutil
@@ -262,6 +263,16 @@ class TokenGuard:
         await self.app(scope, receive, send)
 
 
+def release_device_memory() -> None:
+    """Give the memory a finished or paused job used on the graphics card back to other programs."""
+    gc.collect()
+    with contextlib.suppress(Exception):
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        elif torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+
+
 class TrainingManager:
     """Runs at most one training job (or speed test) at a time."""
 
@@ -299,9 +310,12 @@ class TrainingManager:
         run_id = trainer.run.id
         self.stop_event = threading.Event()
         stop = self.stop_event
+        job = [trainer]  # the thread drops it when the job ends, so its memory can be freed
+        del trainer
 
         def work() -> None:
-            trainer.run_loop(lambda e: self.broadcast(run_id, e), stop.is_set)
+            job.pop().run_loop(lambda e: self.broadcast(run_id, e), stop.is_set)
+            release_device_memory()
 
         self.run_id = run_id
         self.thread = threading.Thread(target=work, name=f"train-{run_id}", daemon=True)
