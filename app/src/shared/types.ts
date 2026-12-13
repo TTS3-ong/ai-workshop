@@ -91,6 +91,8 @@ export interface LauncherState {
    * 'engine' keeps Python and PyTorch; 'python' is a full setup, for when the engine's Python is gone.
    */
   engineUpdate: { fromStep: 'engine' | 'python' } | null;
+  /** The engine was set up for the CPU and a supported AMD card is found now: offer to switch. */
+  canUseGpu: boolean;
   engine: EngineState;
   /** Engine GET /hardware, when the engine is ready. */
   hardware: Record<string, unknown> | null;

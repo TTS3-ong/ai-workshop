@@ -5,8 +5,12 @@ export type InstallProgress =
   | { phase: 'failed'; step: InstallStep; label: string; message: string; logTail: string[] };
 
 export function NeedsSetup({ state, onInstall }: { state: LauncherState; onInstall: () => void }) {
+  const v = state.torch.variant;
   const gpuWord =
-    state.torch.variant === 'mps' ? 'your Apple Silicon GPU' : state.torch.variant.startsWith('cu') ? 'your NVIDIA GPU' : 'your processor (CPU)';
+    v === 'mps' ? 'your Apple Silicon GPU'
+    : v.startsWith('cu') ? 'your NVIDIA GPU'
+    : v.startsWith('rocm-') ? 'your AMD GPU'
+    : 'your processor (CPU)';
   return (
     <section className="setup" aria-label="First-time setup">
       <h2>First-time setup</h2>
@@ -24,6 +28,19 @@ export function NeedsSetup({ state, onInstall }: { state: LauncherState; onInsta
           </button>
         </>
       )}
+    </section>
+  );
+}
+
+/** The engine was set up for the CPU and a supported AMD card is found: switch PyTorch to the card's build. */
+export function UseGpu({ onSwitch }: { onSwitch: () => void }) {
+  return (
+    <section className="setup notice" aria-label="Use your GPU">
+      <p>Your AMD card can be used for training.</p>
+      <p className="muted">PyTorch is downloaded again in the version for your card. Python, your models and runs are kept.</p>
+      <button className="primary" onClick={onSwitch}>
+        Use my GPU
+      </button>
     </section>
   );
 }

@@ -9,7 +9,7 @@ import {
 } from '../shared/types';
 import type { EngineOptions } from './engine';
 import { downloadFile } from './download';
-import { chooseTorch, detectGpu, type GpuInfo } from './hardware';
+import { chooseTorch, detectGpu, type GpuInfo, type SysFs } from './hardware';
 import { needsInstall, readMarker, type InstallerDeps } from './installer';
 import { appPaths, type PathOptions } from './paths';
 import type { CommandRunner } from './runner';
@@ -33,8 +33,10 @@ export interface HandlerDeps {
   run: CommandRunner;
   platform: NodeJS.Platform;
   arch: string;
-  /** Dev/test hooks from the environment. */
-  env: { torchIndexUrl?: string; enginePython?: string };
+  /** Dev/test hooks from the environment. gpu: a GpuInfo as JSON that replaces detection (e2e tests only). */
+  env: { torchIndexUrl?: string; enginePython?: string; gpu?: string };
+  /** Read access to /sys for AMD detection on Linux; defaults to the real one. */
+  sysfs?: SysFs;
   /** Test hook: replaces https://huggingface.co at the start of open-model file URLs. */
   openModelBaseUrl?: () => string | null;
   engineFactory: (o: EngineOptions) => EngineLike;
@@ -78,7 +80,8 @@ export function createHandlers(deps: HandlerDeps) {
   const devPython = deps.pathOptions.isPackaged ? undefined : deps.env.enginePython;
 
   async function getGpu(refresh = false): Promise<GpuInfo> {
-    if (!gpu || refresh) gpu = await detectGpu(deps.run, deps.platform, deps.arch);
+    if (deps.env.gpu) return JSON.parse(deps.env.gpu) as GpuInfo;
+    if (!gpu || refresh) gpu = await detectGpu(deps.run, deps.platform, deps.arch, deps.sysfs);
     return gpu;
   }
 
@@ -98,6 +101,7 @@ export function createHandlers(deps: HandlerDeps) {
     const torch = chooseTorch(g, deps.platform, deps.arch, deps.env.torchIndexUrl);
     const m = marker(torch.variant);
     const outdated = torch.supported && m !== null && m.engineVersion !== REQUIRED_ENGINE_VERSION;
+    const install = torch.supported ? needsInstall(m) : true;
     const ready = engine?.state.status === 'ready';
     const hardware = ready ? (await engine!.request<Record<string, unknown>>('GET', '/hardware')).data : null;
     const presets = ready ? (await engine!.request<PresetSummary[]>('GET', '/presets')).data : null;
@@ -106,7 +110,9 @@ export function createHandlers(deps: HandlerDeps) {
       torch,
       marker: m,
       system: { ramBytes: totalmem(), cpuCores: cpus().length, diskFreeBytes: diskFree(settings.dataDir) },
-      needsInstall: torch.supported ? needsInstall(m) : true,
+      needsInstall: install,
+      // Offered, never automatic: the engine was set up for the CPU and a supported AMD card is found now.
+      canUseGpu: !install && !devPython && m?.variant === 'cpu' && torch.variant.startsWith('rocm-'),
       engineUpdate: outdated ? { fromStep: existsSync(paths().venvPython) ? 'engine' : 'python' } : null,
       engine: engine?.state ?? { status: 'stopped' },
       hardware,

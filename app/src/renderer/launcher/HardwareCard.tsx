@@ -9,6 +9,12 @@ function gpuText(s: LauncherState): string {
     return `${name} with ${formatGB(hw?.vram_bytes ?? s.gpu.vramBytes)} of video memory`;
   }
   if (device === 'mps') return 'Apple Silicon GPU';
+  if (s.gpu.kind === 'amd') {
+    const name = s.gpu.name ?? 'AMD GPU';
+    return s.torch.variant.startsWith('rocm-')
+      ? `${name} with ${formatGB(s.gpu.vramBytes)} of video memory`
+      : `${name} (not usable for training, CPU will be used)`;
+  }
   if (s.gpu.kind === 'nvidia') return `${s.gpu.name ?? 'NVIDIA GPU'} (not usable yet, CPU will be used)`;
   return 'No dedicated GPU (CPU will be used)';
 }

@@ -38,7 +38,10 @@ class FakeEngine implements EngineLike {
 
 const noGpu: CommandRunner = async () => ({ code: -1, output: 'no nvidia-smi' });
 
-function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: InstallEvent) => void) => Promise<boolean>; catalog?: DownloadableDataset[] } = {}) {
+function setup(opts: {
+  marker?: boolean | string; install?: (onEvent: (e: InstallEvent) => void) => Promise<boolean>; catalog?: DownloadableDataset[];
+  run?: CommandRunner; platform?: NodeJS.Platform; env?: HandlerDeps['env'];
+} = {}) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'aiw-ipc-'));
   const engines: FakeEngine[] = [];
   const broadcasts: [string, unknown][] = [];
@@ -46,10 +49,11 @@ function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: Instal
     settingsFile: join(userDataDir, 'settings.json'),
     userDataDir,
     pathOptions: { resourcesPath: '/res', isPackaged: false, repoRoot: '/repo', platform: 'linux' },
-    run: noGpu,
-    platform: 'linux',
+    run: opts.run ?? noGpu,
+    platform: opts.platform ?? 'linux',
     arch: 'x64',
-    env: {},
+    env: opts.env ?? {},
+    sysfs: { list: () => [], read: () => null },
     engineFactory: (o) => { const e = new FakeEngine(o); engines.push(e); return e; },
     installerFactory: () => ({ install: opts.install ?? (async () => true) }),
     chooseFolder: async () => '/chosen',
@@ -81,6 +85,47 @@ function writeOldEngine(userDataDir: string, withVenv: boolean) {
     writeFileSync(python, '');
   }
 }
+
+const XTX = '[{"name":"AMD Radeon RX 7900 XTX","pnpDeviceId":"PCI\\\\VEN_1002&DEV_744C&REV_C8\\\\6&1","memoryBytes":25753026560}]';
+
+/** Windows: no nvidia-smi; PowerShell lists the given adapters. Records every program it was asked to run. */
+function windowsRun(adapters: string) {
+  const calls: string[] = [];
+  const run: CommandRunner = async (cmd) => {
+    calls.push(cmd);
+    return cmd === 'powershell.exe' ? { code: 0, output: adapters } : { code: -1, output: 'not found' };
+  };
+  return { run, calls };
+}
+
+describe('switching to the AMD card', () => {
+  test('an engine installed for the CPU can switch to a supported AMD card', async () => {
+    const { h } = setup({ platform: 'win32', run: windowsRun(XTX).run, marker: 'cpu' });
+    const s = await h.getLauncherState();
+    expect(s.gpu).toMatchObject({ kind: 'amd', gfxTarget: 'gfx1100' });
+    expect(s.canUseGpu).toBe(true);
+  });
+
+  test('no switch when no AMD card is found (detection can fail for a while)', async () => {
+    const { h } = setup({ platform: 'win32', run: windowsRun('[]').run, marker: 'cpu' });
+    expect((await h.getLauncherState()).canUseGpu).toBe(false);
+  });
+
+  test('no switch when the engine already uses the card, or is not installed', async () => {
+    const onGpu = setup({ platform: 'win32', run: windowsRun(XTX).run, marker: 'rocm-gfx1100' });
+    expect((await onGpu.h.getLauncherState()).canUseGpu).toBe(false);
+    const fresh = setup({ platform: 'win32', run: windowsRun(XTX).run });
+    expect((await fresh.h.getLauncherState()).canUseGpu).toBe(false);
+  });
+
+  test('the test GPU replaces detection', async () => {
+    const w = windowsRun('[]');
+    const gpu = { kind: 'amd', name: 'AMD Radeon RX 7900 XTX', vramBytes: 25753026560, driverVersion: null, gfxTarget: 'gfx1100' };
+    const { h } = setup({ platform: 'win32', run: w.run, env: { gpu: JSON.stringify(gpu) } });
+    expect((await h.getLauncherState()).gpu).toEqual(gpu);
+    expect(w.calls).toEqual([]);
+  });
+});
 
 describe('engine updates', () => {
   test('an engine of another version is updated from the engine step when its Python is there', async () => {

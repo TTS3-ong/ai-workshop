@@ -36,6 +36,7 @@ The end-to-end tests use the engine environment at `../engine/.venv` (create it 
 | `AIW_USER_DATA` | Use this folder for settings and data instead of the system's app-data folder. |
 | `AIW_E2E` | Set to `1` by the end-to-end tests; enables test hooks in development builds. |
 | `AIW_E2E_INSTALL` | Set to `1` to run the real install test (`tests/e2e/install.spec.ts`). |
+| `AIW_E2E_GPU` | Set by the end-to-end tests: pretend this graphics card was found (JSON). Development builds only. |
 
 ## Release a new version
 

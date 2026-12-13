@@ -148,7 +148,11 @@ app.whenReady().then(async () => {
     run: realRunner,
     platform: process.platform,
     arch: process.arch,
-    env: { torchIndexUrl: process.env.AIW_TORCH_INDEX_URL, enginePython: process.env.AIW_ENGINE_PYTHON },
+    env: {
+      torchIndexUrl: process.env.AIW_TORCH_INDEX_URL,
+      enginePython: process.env.AIW_ENGINE_PYTHON,
+      gpu: testHooks ? process.env.AIW_E2E_GPU : undefined,
+    },
     openModelBaseUrl: () => testHooks?.openModelBaseUrl ?? null,
     engineFactory: (o) => new EngineProcess(o),
     installerFactory: (d) => new Installer(d),

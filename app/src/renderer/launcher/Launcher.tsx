@@ -3,7 +3,7 @@ import type { LauncherState } from '../../shared/types';
 import { formatParams } from '../format';
 import { HardwareCard } from './HardwareCard';
 import { SettingsPanel } from './SettingsPanel';
-import { EngineUpdate, InstallFailed, Installing, NeedsSetup, reduceInstall, type InstallProgress } from './SetupPanel';
+import { EngineUpdate, InstallFailed, Installing, NeedsSetup, reduceInstall, UseGpu, type InstallProgress } from './SetupPanel';
 import { SizeLadder } from './SizeLadder';
 import { UpdateBanner, UpdateCheck, UpdateNotes, useUpdates } from './UpdatePanel';
 
@@ -122,6 +122,8 @@ export function Launcher() {
         )}
       </header>
       <UpdateBanner updates={updates} />
+      {/* The venv step recreates the environment, so the CPU build can't stay installed next to the card's build. */}
+      {state?.canUseGpu && install?.phase !== 'running' && <UseGpu onSwitch={() => runInstall('venv')} />}
       {body}
       <div className="links">
         {ready && (

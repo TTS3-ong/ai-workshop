@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ENGINE_PYTHON, launchApp } from './launch';
+import { REQUIRED_ENGINE_VERSION } from '../../src/shared/types';
 
 async function shutdown(app: ElectronApplication) {
   await app.evaluate(async () => (globalThis as any).__aiwTest.shutdown());
@@ -73,5 +74,46 @@ test('an engine of another version is updated from the engine step', async () =>
   await expect(launcher.getByText('First-time setup')).toHaveCount(0);
   await launcher.getByRole('button', { name: 'Update engine' }).click();
   await expect(launcher.getByText('Setup failed at: Installing the AI Workshop engine')).toBeVisible({ timeout: 60_000 });
+  await app.close();
+});
+
+const AMD_XTX = { kind: 'amd', name: 'AMD Radeon RX 7900 XTX', vramBytes: 25753026560, driverVersion: null, gfxTarget: 'gfx1100' };
+
+test("a fresh machine with an AMD card gets AMD's PyTorch", async () => {
+  const { app, launcher } = await launchApp({ AIW_E2E_GPU: JSON.stringify(AMD_XTX) });
+  await expect(launcher.getByText('First-time setup')).toBeVisible({ timeout: 30_000 });
+  await expect(launcher.getByText('AMD Radeon RX 7900 XTX with 24.0 GB of video memory')).toBeVisible();
+  await expect(launcher.getByText('in the version built for your AMD GPU', { exact: false })).toBeVisible();
+  await app.close();
+});
+
+test('an unsupported AMD card is shown and the CPU is used', async () => {
+  const rx580 = { ...AMD_XTX, name: 'Radeon RX 580', vramBytes: 8589934592, gfxTarget: null };
+  const { app, launcher } = await launchApp({ AIW_E2E_GPU: JSON.stringify(rx580) });
+  await expect(
+    launcher.getByText("Your AMD card (Radeon RX 580) isn't supported by AMD's PyTorch, so training uses the processor (CPU)."),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(launcher.getByText('Radeon RX 580 (not usable for training, CPU will be used)')).toBeVisible();
+  await app.close();
+});
+
+test('an engine installed for the CPU offers Use my GPU', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'aiw-e2e-'));
+  const engineDir = join(userData, 'data', 'engine');
+  const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');
+  mkdirSync(dirname(python), { recursive: true });
+  writeFileSync(python, '');
+  writeFileSync(
+    join(engineDir, 'engine.json'),
+    JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false, installedAt: 'x' }),
+  );
+  const { app, launcher } = await launchApp({ AIW_E2E_GPU: JSON.stringify(AMD_XTX) }, userData);
+  const panel = launcher.getByRole('region', { name: 'Use your GPU' });
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByText('Your AMD card can be used for training.')).toBeVisible();
+  await expect(panel.getByText('PyTorch is downloaded again in the version for your card. Python, your models and runs are kept.')).toBeVisible();
+  await panel.getByRole('button', { name: 'Use my GPU' }).click();
+  // The switch starts at the venv step, so Python is kept: the step line shows while it runs, the failure if it ends quickly.
+  await expect(launcher.getByText(/^(Step 2 of 5: |Setup failed at: )Creating the engine's private folder/)).toBeVisible({ timeout: 30_000 });
   await app.close();
 });
