@@ -18,10 +18,12 @@ export type ValidationResult = { ok: true } | { ok: false; field: keyof Settings
 export interface GpuInfo {
   /** NVIDIA compute capability, e.g. 8.6; null when the driver can't tell. */
   computeCapability?: number | null;
-  kind: 'nvidia' | 'apple' | 'none';
+  kind: 'nvidia' | 'amd' | 'apple' | 'none';
   name: string | null;
   vramBytes: number | null;
   driverVersion: string | null;
+  /** AMD only: the chip's gfx target (e.g. gfx1100); null when the chip isn't known. */
+  gfxTarget?: string | null;
 }
 
 /** Which PyTorch build to install for this machine. */

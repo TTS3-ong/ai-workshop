@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { chooseTorch, detectGpu, type GpuInfo } from '../../src/main/hardware';
+import { gfxForDevice, gfxFromTargetVersion } from '../../src/main/amd-gpus';
+import { chooseTorch, detectGpu, WINDOWS_GPU_QUERY, type GpuInfo, type SysFs } from '../../src/main/hardware';
 import type { CommandRunner } from '../../src/main/runner';
 
 const fake = (code: number, output: string): CommandRunner & { calls: string[][] } => {
@@ -46,6 +47,130 @@ describe('detectGpu', () => {
     const run = fake(0, '');
     expect(await detectGpu(run, 'darwin', 'arm64')).toEqual({ kind: 'apple', name: 'Apple Silicon GPU', vramBytes: null, driverVersion: null });
     expect(run.calls).toEqual([]);
+  });
+});
+
+/** A fake /sys: list(dir) gives the direct children of dir among the files' paths. */
+function fakeSysFs(files: Record<string, string>): SysFs {
+  return {
+    list(dir) {
+      const prefix = dir.endsWith('/') ? dir : dir + '/';
+      const names = Object.keys(files)
+        .filter((f) => f.startsWith(prefix))
+        .map((f) => f.slice(prefix.length).split('/')[0]);
+      return [...new Set(names)];
+    },
+    read: (path) => files[path] ?? null,
+  };
+}
+
+/** nvidia-smi fails; powershell.exe prints `ps` (or fails with psCode). */
+function windowsRun(ps: string, psCode = 0): CommandRunner & { calls: string[][] } {
+  const calls: string[][] = [];
+  const run = (async (cmd: string, args: string[]) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'powershell.exe') return { code: psCode, output: ps };
+    return { code: -1, output: 'not found' };
+  }) as unknown as CommandRunner & { calls: string[][] };
+  run.calls = calls;
+  return run;
+}
+
+const adapter = (name: string, dev: string, memoryBytes: number | null, ven = '1002') => ({
+  name, pnpDeviceId: `PCI\\VEN_${ven}&DEV_${dev}&SUBSYS_0E3B1002&REV_C8\\6&1`, memoryBytes,
+});
+
+describe('AMD chips', () => {
+  test('PCI device IDs map to gfx targets', () => {
+    expect(gfxForDevice('744C')).toBe('gfx1100');
+    expect(gfxForDevice('67df')).toBeNull();
+  });
+  test('KFD gfx_target_version maps to a gfx target', () => {
+    expect(gfxFromTargetVersion(110000)).toBe('gfx1100');
+    expect(gfxFromTargetVersion(100300)).toBe('gfx1030');
+    expect(gfxFromTargetVersion(110501)).toBe('gfx1151');
+    expect(gfxFromTargetVersion(120001)).toBe('gfx1201');
+    expect(gfxFromTargetVersion(0)).toBeNull();
+  });
+});
+
+describe('detectGpu: AMD on Windows', () => {
+  const xtx = adapter('AMD Radeon RX 7900 XTX', '744C', 25753026560);
+
+  test('finds the card, its memory and its chip', async () => {
+    const run = windowsRun(JSON.stringify([xtx]));
+    expect(await detectGpu(run, 'win32', 'x64')).toEqual({
+      kind: 'amd', name: 'AMD Radeon RX 7900 XTX', vramBytes: 25753026560, driverVersion: null, gfxTarget: 'gfx1100',
+    });
+    const encoded = Buffer.from(WINDOWS_GPU_QUERY, 'utf16le').toString('base64');
+    expect(run.calls.at(-1)).toEqual([
+      'powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded,
+    ]);
+  });
+
+  test('a graphics card beats the processor graphics', async () => {
+    const run = windowsRun(JSON.stringify([adapter('AMD Radeon 780M Graphics', '15BF', 536870912), adapter('AMD Radeon RX 7800 XT', '747E', 17163091968)]));
+    expect(await detectGpu(run, 'win32', 'x64')).toMatchObject({ name: 'AMD Radeon RX 7800 XT', gfxTarget: 'gfx1101' });
+  });
+
+  test('a supported card beats an unsupported one with more memory', async () => {
+    const run = windowsRun(JSON.stringify([adapter('Radeon RX 580', '67DF', 8589934592), adapter('AMD Radeon RX 6500 XT', '743F', 4294967296)]));
+    expect(await detectGpu(run, 'win32', 'x64')).toMatchObject({ name: 'AMD Radeon RX 6500 XT', gfxTarget: 'gfx1034' });
+  });
+
+  test('a single adapter printed as an object is read too', async () => {
+    expect(await detectGpu(windowsRun(JSON.stringify(xtx)), 'win32', 'x64')).toMatchObject({ gfxTarget: 'gfx1100' });
+  });
+
+  test('a card whose memory is not reported is still recognised', async () => {
+    const run = windowsRun(JSON.stringify([adapter('AMD Radeon RX 7900 XTX', '744C', null)]));
+    expect(await detectGpu(run, 'win32', 'x64')).toMatchObject({ kind: 'amd', vramBytes: null, gfxTarget: 'gfx1100' });
+  });
+
+  test('an AMD chip that is not in the table has no gfx target', async () => {
+    const run = windowsRun(JSON.stringify([adapter('Radeon RX 580', '67DF', 8589934592)]));
+    expect(await detectGpu(run, 'win32', 'x64')).toEqual({
+      kind: 'amd', name: 'Radeon RX 580', vramBytes: 8589934592, driverVersion: null, gfxTarget: null,
+    });
+  });
+
+  test.each([
+    ['only Intel graphics', JSON.stringify([adapter('Intel(R) UHD Graphics', '9BC4', 1073741824, '8086')]), 0],
+    ['PowerShell cannot start', '', -1],
+    ['PowerShell prints junk', 'Get-CimInstance : Access denied', 0],
+    ['no adapters', '[]', 0],
+  ])('%s gives no GPU', async (_label, out, code) => {
+    expect((await detectGpu(windowsRun(out as string, code as number), 'win32', 'x64')).kind).toBe('none');
+  });
+
+  test('an NVIDIA card wins and PowerShell is never asked', async () => {
+    const run = fake(0, 'NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 572.16, 8.9\n');
+    expect((await detectGpu(run, 'win32', 'x64')).kind).toBe('nvidia');
+    expect(run.calls.some((c) => c[0] === 'powershell.exe')).toBe(false);
+  });
+});
+
+describe('detectGpu: AMD on Linux', () => {
+  const kfd = '/sys/class/kfd/kfd/topology/nodes';
+  const files = {
+    [`${kfd}/0/properties`]: 'cpu_cores_count 16\ngfx_target_version 0\nvendor_id 0\n',
+    [`${kfd}/1/properties`]: 'gfx_target_version 110000\nvendor_id 4098\ndevice_id 29772\ndrm_render_minor 128\n',
+    '/sys/class/drm/renderD128/device/mem_info_vram_total': '25753026560\n',
+  };
+
+  test('reads the chip and memory from sysfs', async () => {
+    expect(await detectGpu(fake(-1, 'no nvidia-smi'), 'linux', 'x64', fakeSysFs(files))).toEqual({
+      kind: 'amd', name: 'AMD Radeon graphics (gfx1100)', vramBytes: 25753026560, driverVersion: null, gfxTarget: 'gfx1100',
+    });
+  });
+
+  test('uses the product name when the driver has one', async () => {
+    const withName = { ...files, '/sys/class/drm/renderD128/device/product_name': 'AMD Radeon RX 7900 XTX\n' };
+    expect(await detectGpu(fake(-1, ''), 'linux', 'x64', fakeSysFs(withName))).toMatchObject({ name: 'AMD Radeon RX 7900 XTX' });
+  });
+
+  test('no KFD folder means no GPU', async () => {
+    expect((await detectGpu(fake(-1, ''), 'linux', 'x64', fakeSysFs({}))).kind).toBe('none');
   });
 });
 

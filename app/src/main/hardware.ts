@@ -1,4 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import type { GpuInfo, TorchChoice } from '../shared/types';
+import { gfxForDevice, gfxFromTargetVersion, isRocmTarget } from './amd-gpus';
 import type { CommandRunner } from './runner';
 
 export type { GpuInfo, TorchChoice };
@@ -6,11 +8,125 @@ export type { GpuInfo, TorchChoice };
 const NONE: GpuInfo = { kind: 'none', name: null, vramBytes: null, driverVersion: null };
 const PYTORCH_INDEX = 'https://download.pytorch.org/whl/';
 
-/** Find the graphics card without needing PyTorch (it isn't installed yet). */
-export async function detectGpu(run: CommandRunner, platform: NodeJS.Platform, arch: string): Promise<GpuInfo> {
+/** Read access to /sys (a fake in tests). Missing paths give [] and null. */
+export interface SysFs {
+  list(dir: string): string[];
+  read(path: string): string | null;
+}
+
+export const realSysFs: SysFs = {
+  list(dir) {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  },
+  read(path) {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return null;
+    }
+  },
+};
+
+/**
+ * Windows: the present display adapters (CIM) with their real memory size from the registry
+ * (CIM's AdapterRAM stops at 4 GB). Prints a JSON array of { name, pnpDeviceId, memoryBytes }.
+ */
+export const WINDOWS_GPU_QUERY = [
+  "$ErrorActionPreference = 'SilentlyContinue'",
+  '$mem = @{}',
+  "Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {",
+  '  $p = Get-ItemProperty $_.PSPath',
+  "  $k = [regex]::Match([string]$p.MatchingDeviceId, '(?i)ven_[0-9a-f]{4}&dev_[0-9a-f]{4}').Value.ToLower()",
+  "  if ($k -and $p.'HardwareInformation.qwMemorySize') { $mem[$k] = $p.'HardwareInformation.qwMemorySize' }",
+  '}',
+  '$list = @(Get-CimInstance Win32_VideoController | ForEach-Object {',
+  "  $k = [regex]::Match([string]$_.PNPDeviceID, '(?i)ven_[0-9a-f]{4}&dev_[0-9a-f]{4}').Value.ToLower()",
+  '  [pscustomobject]@{ name = $_.Name; pnpDeviceId = $_.PNPDeviceID; memoryBytes = $mem[$k] }',
+  '})',
+  'ConvertTo-Json -InputObject $list -Compress',
+].join('\n');
+
+type AmdCard = { name: string; vramBytes: number | null; gfxTarget: string | null };
+
+/** A supported chip first, then the most video memory: a graphics card beats the processor's graphics. */
+function pickAmd(cards: AmdCard[]): GpuInfo {
+  const best = [...cards].sort(
+    (a, b) => Number(isRocmTarget(b.gfxTarget)) - Number(isRocmTarget(a.gfxTarget)) || (b.vramBytes ?? 0) - (a.vramBytes ?? 0),
+  )[0];
+  return best ? { kind: 'amd', name: best.name, vramBytes: best.vramBytes, driverVersion: null, gfxTarget: best.gfxTarget } : NONE;
+}
+
+async function detectAmdWindows(run: CommandRunner): Promise<GpuInfo> {
+  const encoded = Buffer.from(WINDOWS_GPU_QUERY, 'utf16le').toString('base64');
+  const r = await run(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+    { timeoutMs: 20_000 },
+  );
+  if (r.code !== 0) return NONE;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(r.output.trim());
+  } catch {
+    return NONE;
+  }
+  const cards: AmdCard[] = [];
+  for (const a of Array.isArray(parsed) ? parsed : [parsed]) {
+    const m = /VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})/i.exec(String(a?.pnpDeviceId ?? ''));
+    if (!m || m[1] !== '1002') continue;
+    const mem = Number(a.memoryBytes);
+    cards.push({
+      name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'AMD Radeon graphics',
+      vramBytes: a.memoryBytes != null && Number.isFinite(mem) && mem > 0 ? mem : null,
+      gfxTarget: gfxForDevice(m[2]),
+    });
+  }
+  return pickAmd(cards);
+}
+
+function detectAmdLinux(sysfs: SysFs): GpuInfo {
+  const kfd = '/sys/class/kfd/kfd/topology/nodes';
+  const cards: AmdCard[] = [];
+  for (const node of sysfs.list(kfd)) {
+    const props = new Map(
+      (sysfs.read(`${kfd}/${node}/properties`) ?? '').split('\n').map((l) => l.trim().split(/\s+/) as [string, string]),
+    );
+    const gfxTarget = gfxFromTargetVersion(Number(props.get('gfx_target_version')));
+    if (!gfxTarget || props.get('vendor_id') !== '4098') continue;
+    const device = `/sys/class/drm/renderD${props.get('drm_render_minor')}/device`;
+    const vram = Number(sysfs.read(`${device}/mem_info_vram_total`)?.trim());
+    const product = sysfs.read(`${device}/product_name`)?.trim();
+    cards.push({
+      name: product || `AMD Radeon graphics (${gfxTarget})`,
+      vramBytes: Number.isFinite(vram) && vram > 0 ? vram : null,
+      gfxTarget,
+    });
+  }
+  return pickAmd(cards);
+}
+
+/** Find the graphics card without needing PyTorch (it isn't installed yet). NVIDIA first, then AMD. */
+export async function detectGpu(
+  run: CommandRunner,
+  platform: NodeJS.Platform,
+  arch: string,
+  sysfs: SysFs = realSysFs,
+): Promise<GpuInfo> {
   if (platform === 'darwin' && arch === 'arm64') {
     return { kind: 'apple', name: 'Apple Silicon GPU', vramBytes: null, driverVersion: null };
   }
+  const nvidia = await detectNvidia(run);
+  if (nvidia.kind !== 'none') return nvidia;
+  if (platform === 'win32') return detectAmdWindows(run);
+  if (platform === 'linux') return detectAmdLinux(sysfs);
+  return NONE;
+}
+
+async function detectNvidia(run: CommandRunner): Promise<GpuInfo> {
   const query = (fields: string) =>
     run('nvidia-smi', [`--query-gpu=${fields}`, '--format=csv,noheader,nounits'], { timeoutMs: 15_000 });
   let r = await query('name,memory.total,driver_version,compute_cap');
