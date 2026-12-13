@@ -1,7 +1,7 @@
 {
   "name": "ai-workshop",
   "productName": "AI Workshop",
-  "version": "0.3.0",
+  "version": "0.3.5",
   "description": "Learn how AI language models are made by building your own.",
   "author": "AI Workshop",
   "private": true,
