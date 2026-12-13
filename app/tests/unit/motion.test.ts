@@ -12,6 +12,7 @@ test('the name types out one character every 70 ms', () => {
   expect(typedText('AI Workshop', 70)).toBe('A');
   expect(typedText('AI Workshop', 350)).toBe('AI Wo');
   expect(typedText('AI Workshop', 10_000)).toBe('AI Workshop');
+  expect(typedText('AI Workshop', -5)).toBe(''); // a frame stamped just before the start
 });
 
 test('the typed name is hidden from screen readers, the full name is not', () => {
@@ -26,7 +27,7 @@ test('the step fade, the button invert and the cursor blink are CSS that reduced
   expect(css).toMatch(/\.step-enter\s*\{[^}]*animation:\s*step-enter 150ms/);
   expect(css).toMatch(/button\.primary:active:not\(:disabled\)\s*\{[^}]*background:\s*#000000[^}]*color:\s*#ffffff/);
   expect(css.indexOf('button.primary:active:not(:disabled)')).toBeGreaterThan(css.indexOf('button.primary:hover:not(:disabled)'));
-  expect(css).toMatch(/\.cursor\s*\{[^}]*animation:\s*blink 1s steps\(1\) infinite/);
+  expect(css).toMatch(/\.cursor\s*\{[^}]*animation:\s*blink 1s steps\(1\) 4;/);
   expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*\s*\{\s*transition: none !important; animation: none !important;/);
 });
 

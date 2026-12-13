@@ -13,6 +13,10 @@
   "npmRebuild": false,
   "extraResources": [
     {
+      "from": "build/icon.png",
+      "to": "icon.png"
+    },
+    {
       "from": "../engine",
       "to": "engine",
       "filter": [

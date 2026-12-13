@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { version as APP_VERSION } from '../../package.json';
 import { DOWNLOADABLE } from '../shared/catalog';
 import { APP_NAME } from '../shared/types';
+import { windowIcon } from './app-icon';
 import { EngineProcess } from './engine';
 import { Installer } from './installer';
 import { createHandlers, type Handlers } from './ipc';
@@ -63,6 +64,7 @@ function createLauncherWindow(): BrowserWindow {
     height: 720,
     resizable: false,
     title: APP_NAME,
+    icon: windowIcon(process.platform, app.isPackaged, process.resourcesPath, app.getAppPath()),
     backgroundColor: '#0f1115',
     webPreferences: secureWebPreferences(),
   });
@@ -81,6 +83,7 @@ async function openWorkshopWindow(): Promise<void> {
     height: 800,
     resizable: true,
     title: APP_NAME,
+    icon: windowIcon(process.platform, app.isPackaged, process.resourcesPath, app.getAppPath()),
     backgroundColor: '#151b26',
     webPreferences: secureWebPreferences(),
   });

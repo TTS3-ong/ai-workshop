@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
 import { Logo } from '../../src/renderer/Logo';
+import { windowIcon } from '../../src/main/app-icon';
 
 test('the logo is one square SVG, white on near-black, with no text element', () => {
   const svg = readFileSync('src/renderer/assets/logo.svg', 'utf8');
@@ -26,4 +27,19 @@ test('the Logo component is hidden from screen readers and sized as asked', () =
   expect(html).toContain('class="logo"');
   expect(html).toMatch(/width:28px/);
   expect(html).toContain('<svg');
+});
+
+test('the logo sits on a 16-unit pixel grid, so it stays sharp at 16 and 32 px', () => {
+  const svg = readFileSync('src/renderer/assets/logo.svg', 'utf8');
+  expect(svg).toContain('viewBox="0 0 16 16"');
+  for (const m of svg.matchAll(/\b(x|y|width|height)="([^"]+)"/g)) expect(Number.isInteger(Number(m[2])), m[0]).toBe(true);
+});
+
+test('on Linux the windows carry the icon themselves', () => {
+  expect(windowIcon('linux', true, '/opt/app/resources', '/opt/app')).toBe('/opt/app/resources/icon.png');
+  expect(windowIcon('linux', false, '/x', '/src/app')).toBe('/src/app/build/icon.png');
+  expect(windowIcon('win32', true, '/x', '/y')).toBeUndefined();
+  expect(windowIcon('darwin', true, '/x', '/y')).toBeUndefined();
+  const cfg = JSON.parse(readFileSync('electron-builder.json', 'utf8'));
+  expect(cfg.extraResources).toContainEqual({ from: 'build/icon.png', to: 'icon.png' });
 });
