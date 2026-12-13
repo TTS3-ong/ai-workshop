@@ -46,6 +46,8 @@ from .openmodels import (
     open_tokenizer,
 )
 from .runs import Run, RunStore
+from .hf_export import export_hf
+from .share import ShareError, export_aiw, import_aiw
 from .sizing import PRESETS, assess, count_params, estimate_memory, fit_for
 from .tokenizers import BPETokenizer, CharTokenizer, Tokenizer, load_tokenizer
 from .train import OOM_SUGGESTION, Trainer, TrainConfig, _is_oom, pretrain_trainer
@@ -145,6 +147,10 @@ class GenerateBody(BaseModel):
     max_new_tokens: int = Field(default=200, ge=1, le=2000)
     temperature: float = Field(default=1.0, gt=0, le=10)
     top_k: int | None = Field(default=None, ge=1)
+
+
+class PathBody(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
 
 
 class FinetuneBody(BaseModel):
@@ -677,6 +683,50 @@ def create_app(
             raise ApiError(400, "This run has no trained model yet. Train it first.")
         run.set_status("finished")
         return run.summary()
+
+    def exportable(run_id: str) -> Run:
+        run = get_run(run_id)
+        if manager.busy() and manager.run_id == run_id and run.status != "running":
+            manager.thread.join(10)  # stopped or finished, but the trainer thread is still finishing up
+        if manager.busy() and manager.run_id == run_id:
+            raise ApiError(409, "This run is training. Pause it first.")
+        if not run.checkpoint_path.exists():
+            raise ApiError(400, "This run has no trained model yet. Train it first.")
+        return run
+
+    @app.post("/runs/{run_id}/export")
+    def export_run(run_id: str, body: PathBody):
+        """Save the run as one .aiw file to share."""
+        try:
+            export_aiw(exportable(run_id), Path(body.path))
+        except OSError as exc:
+            raise ApiError(400, f"The file could not be saved: {exc.strerror or exc}") from None
+        return {"path": body.path}
+
+    @app.post("/runs/{run_id}/export-hf")
+    def export_run_hf(run_id: str, body: PathBody):
+        """Save the run as a standard Hugging Face model folder, ready to upload."""
+        run = exportable(run_id)
+        try:
+            export_hf(run, Path(body.path), data_dir)
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from None
+        except OSError as exc:
+            raise ApiError(400, f"The files could not be saved: {exc.strerror or exc}") from None
+        return {"path": body.path}
+
+    @app.post("/runs/import")
+    def import_run(body: PathBody):
+        """Add a shared .aiw file as a new, finished run."""
+        try:
+            run = import_aiw(store, Path(body.path))
+        except ShareError as exc:
+            raise ApiError(400, str(exc)) from None
+        key = run.settings.get("open_model") if run.settings.get("kind") == "open" else None
+        needs = None
+        if key and not is_downloaded(data_dir, key):
+            needs = {"key": key, "name": OPEN_MODELS[key].name}
+        return json_safe({**listed(run), "needs_model": needs})
 
     def load_for_generation(run: Run, device: str):
         """The run's model (kept in a one-model cache) and its tokenizer.
