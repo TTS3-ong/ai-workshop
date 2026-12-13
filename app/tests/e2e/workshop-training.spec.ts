@@ -35,6 +35,10 @@ test('a short run trains live to the end', async () => {
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
   await expect(w.getByRole('list', { name: 'Watch it learn' }).getByRole('listitem').first()).toBeVisible();
   expect(await validationPath(w).getAttribute('d')).not.toBe('');
+  // The lines draw themselves in, and always end fully drawn.
+  const offsets = () => w.locator('.loss-chart path.series').evaluateAll((els) => els.map((e) => getComputedStyle(e).strokeDashoffset));
+  await expect.poll(offsets).not.toHaveLength(0);
+  await expect.poll(async () => (await offsets()).every((o) => o === '0px')).toBe(true);
   await w.getByRole('button', { name: 'New run' }).click();
   await expect(w.getByRole('button', { name: 'Start training' })).toBeVisible();
   await close();

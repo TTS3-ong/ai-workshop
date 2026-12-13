@@ -67,6 +67,7 @@ export function Installing({ progress }: { progress: Extract<InstallProgress, { 
     <section className="setup" aria-label="Installing">
       <p className="step-line">
         Step {progress.index} of 5: {progress.label}
+        <span className="busy" aria-hidden="true"></span>
       </p>
       <progress max={5} value={progress.index - 0.5} aria-label="Setup progress" />
       <details>

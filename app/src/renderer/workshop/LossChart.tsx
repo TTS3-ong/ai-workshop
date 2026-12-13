@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { drawFrom } from '../motion';
 import { makeScale, scaleSeries, type Point } from './chart';
 
 export interface ChartSeries {
@@ -25,6 +26,27 @@ export function LossChart({ series, height = 260 }: { series: ChartSeries[]; hei
   const sc = makeScale(series, WIDTH, height, PAD);
   const allX = [...new Set(series.flatMap((s) => s.points.map((p) => p.x)))].sort((a, b) => a - b);
   const empty = allX.length === 0;
+
+  // Each line draws in its new part: start the dash offset at the added length, then let CSS move it to 0.
+  const pathEls = useRef(new Map<string, SVGPathElement>());
+  const drawn = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const seen = new Set<string>();
+    for (const s of series) {
+      const el = pathEls.current.get(s.name);
+      if (!el) continue;
+      seen.add(s.name);
+      const length = el.getTotalLength();
+      el.style.strokeDasharray = `${length} ${length}`;
+      el.style.transition = 'none';
+      el.style.strokeDashoffset = String(drawFrom(drawn.current.get(s.name) ?? 0, length));
+      void el.getBoundingClientRect(); // apply the start offset before the transition comes back
+      el.style.transition = '';
+      el.style.strokeDashoffset = '0';
+      drawn.current.set(s.name, length);
+    }
+    for (const name of [...drawn.current.keys()]) if (!seen.has(name)) drawn.current.delete(name);
+  }, [series, paths.join('|')]);
 
   function onMove(ev: React.MouseEvent<SVGSVGElement>) {
     const svg = svgRef.current;
@@ -87,7 +109,15 @@ export function LossChart({ series, height = 260 }: { series: ChartSeries[]; hei
             Loss
           </text>
           {series.map((s, i) => (
-            <path key={s.name} d={paths[i]} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round">
+            <path
+              key={s.name}
+              ref={(el) => {
+                if (el) pathEls.current.set(s.name, el);
+                else pathEls.current.delete(s.name);
+              }}
+              className="series"
+              d={paths[i]}
+              fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round">
               <title>{s.name}</title>
             </path>
           ))}
