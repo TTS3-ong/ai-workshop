@@ -191,9 +191,12 @@ class EndWriter(torch.nn.Module):
         super().__init__()
         self.tok = tok
         self.w = torch.nn.Parameter(torch.zeros(1))
+        self.written = 0
 
     def generate(self, idx, n, temperature=1.0, top_k=None):
-        new = self.tok.encode(("a\n\na" * n)[:n])
+        text = "a\n\na" * (self.written + n)
+        new = self.tok.encode(text[self.written:self.written + n])
+        self.written += n
         return torch.cat([idx, torch.tensor([new], dtype=torch.long)], dim=1)
 
 
@@ -202,3 +205,57 @@ def test_sample_is_cut_at_the_stop_text(setup):
     t = Trainer(setup.run, cfg, setup.tok, EndWriter(setup.tok), FixedBatches(setup.tok.vocab_size, 8), "cpu",
                 ckpt_meta={}, sample_prompt="Hi:", sample_stop="\n\n")
     assert t._sample() == "Hi:a"
+
+
+def test_pause_mid_step_drops_the_unfinished_step(setup):
+    cfg = TrainConfig(max_steps=100, batch_size=8, eval_every=1000, eval_batches=1, sample_every=1000,
+                      checkpoint_every=1000)
+    t = make_trainer(setup, cfg)
+    orig, n, stop = t.model.forward, [0], [False]
+
+    def forward(*a, **k):
+        if t.model.training:
+            n[0] += 1
+            if n[0] == 3:
+                stop[0] = True  # Pause pressed while step 3 is being computed
+        return orig(*a, **k)
+
+    t.model.forward = forward
+    events = []
+    t.run_loop(events.append, lambda: stop[0])
+    assert events[-1] == {"type": "stopped", "step": 2}
+    assert setup.run.status == "paused" and setup.run.load_checkpoint()["step"] == 2
+
+
+def test_pause_during_loss_check_stops_it_at_once(setup):
+    t = make_trainer(setup, TrainConfig(max_steps=100, batch_size=8, eval_batches=50))
+    orig, fetched = t.batches.get, [0]
+
+    def get(*a, **k):
+        fetched[0] += 1
+        return orig(*a, **k)
+
+    t.batches.get = get
+    events = []
+    t.run_loop(events.append, lambda: fetched[0] >= 3)
+    assert fetched[0] < 10
+    assert [e["type"] for e in events] == ["stopped"] and events[0]["step"] == 0
+    assert setup.run.status == "paused" and t.model.training
+
+
+def test_pause_during_sample_stops_it_at_once(setup):
+    cfg = TrainConfig(max_steps=100, batch_size=8, eval_every=1000, eval_batches=1, sample_every=5,
+                      sample_tokens=500, checkpoint_every=1000)
+    t = make_trainer(setup, cfg)
+    orig, calls = t.model.generate, [0]
+
+    def generate(*a, **k):
+        calls[0] += 1
+        return orig(*a, **k)
+
+    t.model.generate = generate
+    events = []
+    t.run_loop(events.append, lambda: calls[0] >= 3)
+    assert "sample" not in {e["type"] for e in events}
+    assert events[-1] == {"type": "stopped", "step": 5}
+    assert setup.run.status == "paused" and t.model.training

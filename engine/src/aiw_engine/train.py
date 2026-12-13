@@ -30,6 +30,10 @@ class Diverged(Exception):
     """The loss became NaN or infinite."""
 
 
+class _Paused(Exception):
+    """Pause was pressed: drop the unfinished work and stop right away."""
+
+
 @dataclass
 class TrainConfig:
     max_steps: int
@@ -121,6 +125,7 @@ class Trainer:
         self.amp_dtype = amp_dtype(device)
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp_dtype == torch.float16)
         self.step = 0
+        self._should_stop: Callable[[], bool] = lambda: False
 
     # --- helpers ------------------------------------------------------------
     def lr_at(self, step: int) -> float:
@@ -146,32 +151,44 @@ class Trainer:
             pass
         return None
 
+    def _check_stop(self) -> None:
+        if self._should_stop():
+            raise _Paused()
+
     @torch.no_grad()
     def _estimate_loss(self) -> tuple[float, float]:
         self.model.eval()
-        out = []
-        for split in ("train", "val"):
-            losses = []
-            for _ in range(self.cfg.eval_batches):
-                x, y = self.batches.get(split, self.cfg.batch_size, self.device)
-                with self._autocast():
-                    _, loss = self.model(x, y)
-                losses.append(loss.item())
-            out.append(float(np.mean(losses)))
-        self.model.train()
-        return out[0], out[1]
+        try:
+            out = []
+            for split in ("train", "val"):
+                losses = []
+                for _ in range(self.cfg.eval_batches):
+                    self._check_stop()
+                    x, y = self.batches.get(split, self.cfg.batch_size, self.device)
+                    with self._autocast():
+                        _, loss = self.model(x, y)
+                    losses.append(loss.item())
+                out.append(float(np.mean(losses)))
+            return out[0], out[1]
+        finally:
+            self.model.train()
 
     def _sample(self) -> str:
-        self.model.eval()
         if self.sample_prompt == "\n":
             start = self.tok.encode("\n")[:1] or [0]  # pretraining: start from a new line, show only new text
             prefix = ""
         else:
             start = self.tok.encode(self.sample_prompt)[-self.model.block_size:] or [0]
             prefix = self.sample_prompt
-        idx = torch.tensor([start], dtype=torch.long, device=self.device)
-        out = self.model.generate(idx, self.cfg.sample_tokens, temperature=0.8, top_k=40)
-        self.model.train()
+        out = torch.tensor([start], dtype=torch.long, device=self.device)
+        self.model.eval()
+        try:
+            # One token at a time, so a pause never waits for the whole sample.
+            for _ in range(self.cfg.sample_tokens):
+                self._check_stop()
+                out = self.model.generate(out, 1, temperature=0.8, top_k=40)
+        finally:
+            self.model.train()
         new = self.tok.decode(out[0, len(start):].tolist())
         if self.sample_stop is not None and self.sample_stop in new:
             new = new[: new.index(self.sample_stop)]
@@ -203,6 +220,7 @@ class Trainer:
 
         Events: step, eval, sample, checkpoint, stopped, finished, error.
         """
+        self._should_stop = should_stop
         try:
             self._resume()
             self.run.set_status("running")
@@ -212,12 +230,7 @@ class Trainer:
 
             t0, tokens = time.perf_counter(), 0
             while self.step < self.cfg.max_steps:
-                if should_stop():
-                    self._checkpoint()
-                    self.run.set_status("paused")
-                    emit({"type": "stopped", "step": self.step})
-                    return
-
+                self._check_stop()
                 lr = self.lr_at(self.step)
                 for group in self.optimizer.param_groups:
                     group["lr"] = lr
@@ -226,8 +239,10 @@ class Trainer:
                     _, loss = self.model(x, y)
                 if not torch.isfinite(loss).item():
                     raise Diverged()
+                self._check_stop()
                 self.optimizer.zero_grad(set_to_none=True)
                 self.scaler.scale(loss).backward()
+                self._check_stop()  # the unfinished step is dropped: weights and step count are untouched
                 self.scaler.unscale_(self.optimizer)
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
                 self.scaler.step(self.optimizer)
@@ -261,6 +276,13 @@ class Trainer:
             self._checkpoint()
             self.run.set_status("finished")
             emit({"type": "finished", "step": self.step})
+        except _Paused:
+            try:
+                self._checkpoint()  # the last finished step
+                self.run.set_status("paused")
+                emit({"type": "stopped", "step": self.step})
+            except Exception as exc:  # noqa: BLE001
+                self._fail(exc, emit)
         except Exception as exc:  # noqa: BLE001 - every failure must reach the user
             self._fail(exc, emit)
 
