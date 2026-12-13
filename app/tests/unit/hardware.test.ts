@@ -118,6 +118,18 @@ describe('detectGpu: AMD on Windows', () => {
     expect(await detectGpu(run, 'win32', 'x64')).toMatchObject({ name: 'AMD Radeon RX 6500 XT', gfxTarget: 'gfx1034' });
   });
 
+  test('PowerShell progress or errors written around the JSON do not hide the card', async () => {
+    const clixml = '#< CLIXML\n<Objs Version="1.1.0.1"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN></Obj></Objs>';
+    const run = windowsRun(`${clixml}\n${JSON.stringify([xtx])}\n${clixml}`);
+    expect(await detectGpu(run, 'win32', 'x64')).toMatchObject({ kind: 'amd', gfxTarget: 'gfx1100' });
+    expect(WINDOWS_GPU_QUERY).toContain("$ProgressPreference = 'SilentlyContinue'");
+  });
+
+  test('processor graphics with little memory lose to a real card, even an unsupported one', async () => {
+    const run = windowsRun(JSON.stringify([adapter('AMD Radeon(TM) Graphics', '164E', 536870912), adapter('Radeon RX 580', '67DF', 8589934592)]));
+    expect(await detectGpu(run, 'win32', 'x64')).toMatchObject({ name: 'Radeon RX 580', gfxTarget: null });
+  });
+
   test('a single adapter printed as an object is read too', async () => {
     expect(await detectGpu(windowsRun(JSON.stringify(xtx)), 'win32', 'x64')).toMatchObject({ gfxTarget: 'gfx1100' });
   });
@@ -207,7 +219,18 @@ describe('chooseTorch', () => {
   test('no GPU on Linux/Windows uses the CPU build', () => {
     expect(chooseTorch(none, 'linux', 'x64')).toEqual({ variant: 'cpu', indexUrl: PT + 'cpu', supported: true, note: null });
   });
-  const amd = (gfxTarget: string | null, name = 'AMD Radeon RX 7900 XTX'): GpuInfo => ({ kind: 'amd', name, vramBytes: 1, driverVersion: null, gfxTarget });
+  const amd = (gfxTarget: string | null, name = 'AMD Radeon RX 7900 XTX', vramBytes: number | null = 25753026560): GpuInfo => ({
+    kind: 'amd', name, vramBytes, driverVersion: null, gfxTarget,
+  });
+  test('an AMD chip with less than 2 GB of video memory uses the CPU and says why', () => {
+    expect(chooseTorch(amd('gfx1036', 'AMD Radeon(TM) Graphics', 536870912), 'win32', 'x64')).toEqual({
+      variant: 'cpu', indexUrl: PT + 'cpu', supported: true,
+      note: 'Your AMD card (AMD Radeon(TM) Graphics) has less than 2 GB of video memory, so training uses the processor (CPU).',
+    });
+  });
+  test('an AMD card whose memory is unknown still gets AMD\'s build', () => {
+    expect(chooseTorch(amd('gfx1100', 'AMD Radeon RX 7900 XTX', null), 'win32', 'x64').variant).toBe('rocm-gfx1100');
+  });
   test.each(['win32', 'linux'] as const)('a supported AMD card on %s gets AMD\'s build', (platform) => {
     expect(chooseTorch(amd('gfx1100'), platform, 'x64')).toEqual({ variant: 'rocm-gfx1100', indexUrl: ROCM_INDEX, supported: true, note: null });
   });

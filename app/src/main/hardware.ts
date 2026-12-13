@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import type { GpuInfo, TorchChoice } from '../shared/types';
-import { gfxForDevice, gfxFromTargetVersion, isRocmTarget, ROCM_INDEX } from './amd-gpus';
+import { gfxForDevice, gfxFromTargetVersion, hasEnoughVram, isRocmTarget, ROCM_INDEX, rocmUsable } from './amd-gpus';
 import type { CommandRunner } from './runner';
 
 export type { GpuInfo, TorchChoice };
@@ -37,6 +37,7 @@ export const realSysFs: SysFs = {
  */
 export const WINDOWS_GPU_QUERY = [
   "$ErrorActionPreference = 'SilentlyContinue'",
+  "$ProgressPreference = 'SilentlyContinue'",
   '$mem = @{}',
   "Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {",
   '  $p = Get-ItemProperty $_.PSPath',
@@ -55,7 +56,10 @@ type AmdCard = { name: string; vramBytes: number | null; gfxTarget: string | nul
 /** A supported chip first, then the most video memory: a graphics card beats the processor's graphics. */
 function pickAmd(cards: AmdCard[]): GpuInfo {
   const best = [...cards].sort(
-    (a, b) => Number(isRocmTarget(b.gfxTarget)) - Number(isRocmTarget(a.gfxTarget)) || (b.vramBytes ?? 0) - (a.vramBytes ?? 0),
+    (a, b) =>
+      Number(rocmUsable(b)) - Number(rocmUsable(a)) ||
+      Number(hasEnoughVram(b.vramBytes)) - Number(hasEnoughVram(a.vramBytes)) ||
+      (b.vramBytes ?? 0) - (a.vramBytes ?? 0),
   )[0];
   return best ? { kind: 'amd', name: best.name, vramBytes: best.vramBytes, driverVersion: null, gfxTarget: best.gfxTarget } : NONE;
 }
@@ -68,9 +72,16 @@ async function detectAmdWindows(run: CommandRunner): Promise<GpuInfo> {
     { timeoutMs: 20_000 },
   );
   if (r.code !== 0) return NONE;
+  // PowerShell can write progress or error records around the JSON; take the JSON line itself.
+  const json = r.output
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('[') || l.startsWith('{'))
+    .pop();
+  if (!json) return NONE;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(r.output.trim());
+    parsed = JSON.parse(json);
   } catch {
     return NONE;
   }
@@ -192,8 +203,16 @@ function pick(gpu: GpuInfo, platform: NodeJS.Platform, arch: string): TorchChoic
     };
   }
   if (gpu.kind === 'amd') {
-    if (isRocmTarget(gpu.gfxTarget)) {
+    if (rocmUsable(gpu)) {
       return { variant: `rocm-${gpu.gfxTarget}`, indexUrl: ROCM_INDEX, supported: true, note: null };
+    }
+    if (isRocmTarget(gpu.gfxTarget)) {
+      return {
+        variant: 'cpu',
+        indexUrl: PYTORCH_INDEX + 'cpu',
+        supported: true,
+        note: `Your AMD card (${gpu.name ?? 'AMD GPU'}) has less than 2 GB of video memory, so training uses the processor (CPU).`,
+      };
     }
     return {
       variant: 'cpu',

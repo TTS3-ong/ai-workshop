@@ -80,9 +80,12 @@ export function Installing({ progress }: { progress: Extract<InstallProgress, { 
 export function InstallFailed({
   progress,
   onRetry,
+  onUseCpu,
 }: {
   progress: Extract<InstallProgress, { phase: 'failed' }>;
   onRetry: () => void;
+  /** Offered when the failed setup was for an AMD GPU. */
+  onUseCpu?: () => void;
 }) {
   return (
     <section className="setup failed" aria-label="Setup failed">
@@ -95,6 +98,7 @@ export function InstallFailed({
       <button className="primary" onClick={onRetry}>
         Retry
       </button>
+      {onUseCpu && <button onClick={onUseCpu}>Use the processor (CPU) instead</button>}
     </section>
   );
 }

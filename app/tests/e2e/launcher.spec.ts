@@ -117,3 +117,30 @@ test('an engine installed for the CPU offers Use my GPU', async () => {
   await expect(launcher.getByText(/^(Step 2 of 5: |Setup failed at: )Creating the engine's private folder/)).toBeVisible({ timeout: 30_000 });
   await app.close();
 });
+
+test('a failed AMD setup offers the processor (CPU) instead', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'aiw-e2e-'));
+  const engineDir = join(userData, 'data', 'engine');
+  const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');
+  mkdirSync(dirname(python), { recursive: true });
+  writeFileSync(python, '');
+  writeFileSync(
+    join(engineDir, 'engine.json'),
+    JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false, installedAt: 'x' }),
+  );
+  // No Python for uv to find and none to download: the venv step fails at once.
+  const { app, launcher } = await launchApp(
+    {
+      AIW_E2E_GPU: JSON.stringify(AMD_XTX),
+      UV_PYTHON_DOWNLOADS: 'never',
+      UV_PYTHON_INSTALL_DIR: mkdtempSync(join(tmpdir(), 'aiw-e2e-uvpy-')),
+    },
+    userData,
+  );
+  await launcher.getByRole('region', { name: 'Use your GPU' }).getByRole('button', { name: 'Use my GPU' }).click({ timeout: 30_000 });
+  const failed = launcher.getByRole('region', { name: 'Setup failed' });
+  await expect(failed.getByText("Setup failed at: Creating the engine's private folder")).toBeVisible({ timeout: 60_000 });
+  await failed.getByRole('button', { name: 'Use the processor (CPU) instead' }).click();
+  await expect(launcher.getByText(/^(Step 2 of 5: |Setup failed at: )Creating the engine's private folder/)).toBeVisible({ timeout: 30_000 });
+  await app.close();
+});

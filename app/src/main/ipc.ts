@@ -169,12 +169,13 @@ export function createHandlers(deps: HandlerDeps) {
       return pushState();
     },
 
-    async installEngine(fromStep?: InstallStep): Promise<boolean> {
+    async installEngine(fromStep?: InstallStep, useCpu?: boolean): Promise<boolean> {
       if (installing) return false;
       installing = true;
       try {
         await stopEngine();
-        const torch = chooseTorch(await getGpu(), deps.platform, deps.arch, deps.env.torchIndexUrl);
+        const gpu: GpuInfo = useCpu ? { kind: 'none', name: null, vramBytes: null, driverVersion: null } : await getGpu();
+        const torch = chooseTorch(gpu, deps.platform, deps.arch, deps.env.torchIndexUrl);
         const p = paths();
         const uv = p.uvCandidates.find((c) => !isAbsolute(c) || existsSync(c)) ?? 'uv';
         const installer = deps.installerFactory({ run: deps.run, uv, paths: p, choice: torch });

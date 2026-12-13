@@ -45,6 +45,7 @@ function setup(opts: {
   const userDataDir = mkdtempSync(join(tmpdir(), 'aiw-ipc-'));
   const engines: FakeEngine[] = [];
   const broadcasts: [string, unknown][] = [];
+  const installs: string[] = [];
   const deps: HandlerDeps = {
     settingsFile: join(userDataDir, 'settings.json'),
     userDataDir,
@@ -55,7 +56,10 @@ function setup(opts: {
     env: opts.env ?? {},
     sysfs: { list: () => [], read: () => null },
     engineFactory: (o) => { const e = new FakeEngine(o); engines.push(e); return e; },
-    installerFactory: () => ({ install: opts.install ?? (async () => true) }),
+    installerFactory: (d) => {
+      installs.push(d.choice.variant);
+      return { install: opts.install ?? (async () => true) };
+    },
     chooseFolder: async () => '/chosen',
     openWorkshopWindow: async () => {},
     broadcast: (channel, payload) => broadcasts.push([channel, payload]),
@@ -68,7 +72,7 @@ function setup(opts: {
     mkdirSync(dirname(marker), { recursive: true });
     writeFileSync(marker, JSON.stringify({ variant: typeof opts.marker === 'string' ? opts.marker : 'cpu', torchVersion: '2.9.0', engineVersion: REQUIRED_ENGINE_VERSION, cuda: false, mps: false, installedAt: 'x' }));
   }
-  return { h: createHandlers(deps), engines, broadcasts, userDataDir };
+  return { h: createHandlers(deps), engines, broadcasts, userDataDir, installs };
 }
 
 /** An installed engine of another version, with or without its private Python environment. */
@@ -116,6 +120,13 @@ describe('switching to the AMD card', () => {
     expect((await onGpu.h.getLauncherState()).canUseGpu).toBe(false);
     const fresh = setup({ platform: 'win32', run: windowsRun(XTX).run });
     expect((await fresh.h.getLauncherState()).canUseGpu).toBe(false);
+  });
+
+  test('a failed AMD setup can be redone for the processor', async () => {
+    const { h, installs } = setup({ platform: 'win32', run: windowsRun(XTX).run, marker: 'cpu' });
+    await h.installEngine('venv');
+    await h.installEngine('venv', true);
+    expect(installs).toEqual(['rocm-gfx1100', 'cpu']);
   });
 
   test('the test GPU replaces detection', async () => {

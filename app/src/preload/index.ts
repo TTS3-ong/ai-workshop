@@ -13,7 +13,7 @@ const api: AiwApi = {
   version: '0.1.0',
   getLauncherState: () => invoke('getLauncherState'),
   recheckHardware: () => invoke('recheckHardware'),
-  installEngine: (fromStep) => invoke('installEngine', fromStep),
+  installEngine: (fromStep, useCpu) => invoke('installEngine', fromStep, useCpu),
   restartEngine: () => invoke('restartEngine'),
   getSettings: () => invoke('getSettings'),
   saveSettings: (s) => invoke('saveSettings', s),

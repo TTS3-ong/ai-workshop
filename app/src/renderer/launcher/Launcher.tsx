@@ -24,9 +24,9 @@ export function Launcher() {
     };
   }, []);
 
-  const runInstall = async (fromStep?: Parameters<typeof window.aiw.installEngine>[0]) => {
+  const runInstall = async (fromStep?: Parameters<typeof window.aiw.installEngine>[0], useCpu?: boolean) => {
     setInstall({ phase: 'running', index: 1, label: 'Preparing', log: [] });
-    const ok = await window.aiw.installEngine(fromStep);
+    const ok = await window.aiw.installEngine(fromStep, useCpu);
     // Refused (another install is running): no events came, so drop the placeholder view.
     if (!ok) setInstall((p) => (p?.phase === 'running' && p.label === 'Preparing' ? null : p));
   };
@@ -43,7 +43,17 @@ export function Launcher() {
   } else if (install?.phase === 'running') {
     body = <Installing progress={install} />;
   } else if (install?.phase === 'failed') {
-    body = <InstallFailed progress={install} onRetry={() => runInstall(install.step)} />;
+    body = (
+      <InstallFailed
+        progress={install}
+        onRetry={() => runInstall(install.step)}
+        onUseCpu={
+          state.torch.variant.startsWith('rocm-')
+            ? () => runInstall(install.step === 'python' ? 'python' : 'venv', true)
+            : undefined
+        }
+      />
+    );
   } else if (state.needsInstall && state.engineUpdate) {
     const { fromStep } = state.engineUpdate;
     body = (

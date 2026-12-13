@@ -127,7 +127,8 @@ export interface AiwApi {
   version: string;
   getLauncherState(): Promise<LauncherState>;
   recheckHardware(): Promise<LauncherState>;
-  installEngine(fromStep?: InstallStep): Promise<boolean>;
+  /** useCpu installs the processor (CPU) build even when a GPU was found. */
+  installEngine(fromStep?: InstallStep, useCpu?: boolean): Promise<boolean>;
   restartEngine(): Promise<LauncherState>;
   getSettings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<ValidationResult>;

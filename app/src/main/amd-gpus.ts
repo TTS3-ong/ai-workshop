@@ -57,3 +57,12 @@ export function gfxFromTargetVersion(v: number): string | null {
 }
 
 export const isRocmTarget = (gfx: string | null | undefined): boolean => gfx != null && ROCM_TARGETS.includes(gfx);
+
+/** AMD's PyTorch needs at least this much video memory to be worth using; unknown memory counts as enough. */
+export const MIN_AMD_VRAM_BYTES = 2 * 1024 ** 3;
+
+export const hasEnoughVram = (vramBytes: number | null | undefined): boolean =>
+  vramBytes == null || vramBytes >= MIN_AMD_VRAM_BYTES;
+
+export const rocmUsable = (gpu: { gfxTarget?: string | null; vramBytes?: number | null }): boolean =>
+  isRocmTarget(gpu.gfxTarget) && hasEnoughVram(gpu.vramBytes);
