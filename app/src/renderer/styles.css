@@ -86,7 +86,9 @@ button.link:hover { color: var(--text); }
 .headline strong { font-weight: 600; }
 
 .engine-line { margin: auto 0 0; color: var(--muted); font-size: 13px; }
-.links { display: flex; justify-content: center; }
+.links { display: flex; justify-content: center; gap: 16px; }
+.update { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.update p { margin: 0; }
 
 /* ---- setup ------------------------------------------------------------- */
 .setup { display: flex; flex-direction: column; gap: 12px; }

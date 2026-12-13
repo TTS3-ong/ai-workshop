@@ -1,5 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, net } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import { join } from 'node:path';
+import { version as APP_VERSION } from '../../package.json';
 import { DOWNLOADABLE } from '../shared/catalog';
 import { APP_NAME } from '../shared/types';
 import { EngineProcess } from './engine';
@@ -7,6 +9,7 @@ import { Installer } from './installer';
 import { createHandlers, type Handlers } from './ipc';
 import { repoRootFromMain } from './paths';
 import { realRunner } from './runner';
+import { createUpdates, type UpdaterLike } from './updater';
 
 // Tests (and power users) can point the app at a separate user-data folder.
 if (process.env.AIW_USER_DATA) app.setPath('userData', process.env.AIW_USER_DATA);
@@ -40,10 +43,12 @@ interface TestHooks {
   openModelBaseUrl: string | null;
   enginePid: () => number | undefined;
   shutdown: () => Promise<void>;
+  /** A fake electron-updater; development builds have no updates without it. */
+  updater: UpdaterLike | null;
 }
 const testHooks: TestHooks | null =
   process.env.AIW_E2E === '1' && !app.isPackaged
-    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {} }
+    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {}, updater: null }
     : null;
 if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
 
@@ -91,7 +96,9 @@ function broadcast(channel: string, payload: unknown) {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send(`aiw:${channel}`, payload);
 }
 
-function registerIpc(h: Handlers) {
+type Updates = ReturnType<typeof createUpdates>;
+
+function registerIpc(h: Handlers, u: Updates) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
     'chooseDataDir', 'engineRequest', 'openWorkshop', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
@@ -108,6 +115,11 @@ function registerIpc(h: Handlers) {
     return id;
   });
   ipcMain.handle('aiw:unsubscribe', (_e, id: number) => h.unsubscribe(id));
+  ipcMain.handle('aiw:getUpdateState', () => u.state());
+  ipcMain.handle('aiw:checkForUpdates', () => u.check(true));
+  ipcMain.handle('aiw:downloadUpdate', () => u.download());
+  ipcMain.handle('aiw:installUpdate', () => u.install());
+  ipcMain.handle('aiw:openDownloadPage', () => u.openDownloadPage());
   ipcMain.handle('aiw:showLauncher', () => {
     launcher?.show();
     launcher?.focus();
@@ -168,13 +180,28 @@ app.whenReady().then(async () => {
     },
   });
   handlers = h;
-  registerIpc(h);
+  const updates = createUpdates({
+    updater: () => (app.isPackaged ? (autoUpdater as unknown as UpdaterLike) : (testHooks?.updater ?? null)),
+    current: APP_VERSION,
+    platform: process.platform,
+    broadcast: (s) => broadcast('update-state', s),
+    beforeInstall: async () => {
+      // Set before quitAndInstall: the before-quit handler below then lets electron-updater's quit through.
+      quitting = true;
+      broadcast('quitting', null);
+      await h.shutdown().catch(() => {});
+    },
+    openExternal: (url) => shell.openExternal(url),
+  });
+  registerIpc(h, updates);
   if (testHooks) {
     testHooks.enginePid = () => h.enginePid();
     testHooks.shutdown = () => h.shutdown();
   }
   launcher = createLauncherWindow();
   void h.startEngineIfInstalled();
+  // The only automatic network call: it shows a banner when a new version is out, nothing more.
+  if (app.isPackaged) void updates.check(false);
 });
 
 // Closing the last window quits, on macOS too: a launcher with no window has no use.

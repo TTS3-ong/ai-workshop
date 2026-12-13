@@ -5,12 +5,14 @@ import { HardwareCard } from './HardwareCard';
 import { SettingsPanel } from './SettingsPanel';
 import { EngineUpdate, InstallFailed, Installing, NeedsSetup, reduceInstall, type InstallProgress } from './SetupPanel';
 import { SizeLadder } from './SizeLadder';
+import { UpdateBanner, UpdateCheck, UpdateNotes, useUpdates } from './UpdatePanel';
 
 export function Launcher() {
   const [state, setState] = useState<LauncherState | null>(null);
   const [install, setInstall] = useState<InstallProgress | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const updates = useUpdates();
 
   useEffect(() => {
     const offState = window.aiw.onLauncherState(setState);
@@ -35,6 +37,7 @@ export function Launcher() {
   };
 
   let body: React.ReactNode;
+  let ready = false;
   if (!state) {
     body = <p className="status">Checking your computer…</p>;
   } else if (install?.phase === 'running') {
@@ -73,6 +76,7 @@ export function Launcher() {
   } else if (state.engine.status !== 'ready') {
     body = <p className="status">Starting the engine…</p>;
   } else {
+    ready = true;
     const hw = state.hardware as { device?: string } | null;
     const fitting = (state.presets ?? []).filter((p) => p.fit.status !== 'too_big');
     body = (
@@ -100,11 +104,6 @@ export function Launcher() {
         <button className="primary big" onClick={() => window.aiw.openWorkshop()} disabled={!state.canTrainUpTo}>
           ▶ Start Workshop
         </button>
-        <div className="links">
-          <button className="link" onClick={async () => setState(await window.aiw.recheckHardware())}>
-            Re-check hardware
-          </button>
-        </div>
       </>
     );
   }
@@ -122,7 +121,17 @@ export function Launcher() {
           </button>
         )}
       </header>
+      <UpdateBanner updates={updates} />
       {body}
+      <div className="links">
+        {ready && (
+          <button className="link" onClick={async () => setState(await window.aiw.recheckHardware())}>
+            Re-check hardware
+          </button>
+        )}
+        <UpdateCheck updates={updates} />
+      </div>
+      <UpdateNotes updates={updates} />
       {settingsOpen && state && (
         <SettingsPanel cpuCores={state.system.cpuCores} onClose={() => setSettingsOpen(false)} />
       )}

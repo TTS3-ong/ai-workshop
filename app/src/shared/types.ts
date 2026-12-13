@@ -107,6 +107,17 @@ export type DatasetEvent =
   | { key: string; type: 'error'; message: string }
   | { key: string; type: 'cancelled' };
 
+/** The app's own updates (electron-updater, from the public releases repository). */
+export type UpdateState =
+  | { status: 'unsupported' }
+  | { status: 'idle'; current: string }
+  | { status: 'checking'; current: string }
+  | { status: 'latest'; current: string }
+  | { status: 'available'; current: string; version: string; canInstall: boolean }
+  | { status: 'downloading'; current: string; version: string; percent: number }
+  | { status: 'ready'; current: string; version: string }
+  | { status: 'error'; current: string; message: string; during: 'check' | 'download' };
+
 export interface AiwApi {
   version: string;
   getLauncherState(): Promise<LauncherState>;
@@ -135,4 +146,12 @@ export interface AiwApi {
   onModelEvent(cb: (e: DatasetEvent) => void): () => void;
   /** Show and focus the launcher window (e.g. to restart a stopped engine). */
   showLauncher(): Promise<void>;
+  getUpdateState(): Promise<UpdateState>;
+  /** A check the user started: unlike the automatic one, it reports failures. */
+  checkForUpdates(): Promise<UpdateState>;
+  downloadUpdate(): Promise<void>;
+  /** Stops the engine (checkpointing a training run), then closes the app and runs the installer. */
+  installUpdate(): Promise<void>;
+  openDownloadPage(): Promise<void>;
+  onUpdateState(cb: (s: UpdateState) => void): () => void;
 }
