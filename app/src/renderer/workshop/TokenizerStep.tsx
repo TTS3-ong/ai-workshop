@@ -14,15 +14,15 @@ function TokenDiagram() {
   const parts = [['The', '464'], ['␣cat', '3797'], ['␣sat', '3332']];
   return (
     <svg viewBox="0 0 300 108" role="img" aria-label="Text is cut into tokens, and each token becomes a number">
-      <text x="0" y="16" fill="#8d97a8" fontSize="11">text</text>
-      <text x="60" y="16" fill="#e7eaf0" fontSize="13">The cat sat</text>
-      <text x="0" y="56" fill="#8d97a8" fontSize="11">tokens</text>
-      <text x="0" y="96" fill="#8d97a8" fontSize="11">numbers</text>
+      <text x="0" y="16" fill="#8f8f8f" fontSize="11">text</text>
+      <text x="60" y="16" fill="#f2f2f2" fontSize="13">The cat sat</text>
+      <text x="0" y="56" fill="#8f8f8f" fontSize="11">tokens</text>
+      <text x="0" y="96" fill="#8f8f8f" fontSize="11">numbers</text>
       {parts.map(([tok, id], i) => (
         <g key={tok} transform={`translate(${60 + i * 78} 0)`}>
-          <rect y="38" width="70" height="26" rx="5" fill={i % 2 ? '#2b3546' : '#5a4a2a'} />
-          <text x="35" y="56" textAnchor="middle" fill="#e7eaf0" fontSize="12">{tok}</text>
-          <text x="35" y="96" textAnchor="middle" fill="#f0b54a" fontSize="12">{id}</text>
+          <rect y="38" width="70" height="26" rx="0" fill={i % 2 ? '#222222' : '#2e2e2e'} />
+          <text x="35" y="56" textAnchor="middle" fill="#f2f2f2" fontSize="12">{tok}</text>
+          <text x="35" y="96" textAnchor="middle" fill="#f2f2f2" fontSize="12">{id}</text>
         </g>
       ))}
     </svg>

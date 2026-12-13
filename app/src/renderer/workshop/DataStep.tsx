@@ -27,11 +27,11 @@ const CLEANING: { key: keyof CleanChoice; label: string; note: string }[] = [
 function SplitDiagram() {
   return (
     <svg viewBox="0 0 300 74" role="img" aria-label="The text is split: 90 % for training, 10 % for validation">
-      <rect x="0" y="10" width="270" height="26" rx="4" fill="#2b3546" />
-      <rect x="272" y="10" width="28" height="26" rx="4" fill="#f0b54a" />
-      <text x="135" y="28" textAnchor="middle" fill="#e7eaf0" fontSize="12">90 % training text</text>
-      <text x="286" y="56" textAnchor="middle" fill="#f0b54a" fontSize="11">10 %</text>
-      <text x="300" y="70" textAnchor="end" fill="#8d97a8" fontSize="11">validation, never trained on</text>
+      <rect x="0" y="10" width="270" height="26" rx="0" fill="#222222" />
+      <rect x="272" y="10" width="28" height="26" rx="0" fill="#f2f2f2" />
+      <text x="135" y="28" textAnchor="middle" fill="#f2f2f2" fontSize="12">90 % training text</text>
+      <text x="286" y="56" textAnchor="middle" fill="#f2f2f2" fontSize="11">10 %</text>
+      <text x="300" y="70" textAnchor="end" fill="#8f8f8f" fontSize="11">validation, never trained on</text>
     </svg>
   );
 }

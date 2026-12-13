@@ -42,7 +42,7 @@ function TemperatureDiagram() {
         const x0 = c * colW;
         return (
           <g key={t}>
-            <text x={x0 + 4} y={12} fill="#e7eaf0" fontSize={11} fontWeight={600}>
+            <text x={x0 + 4} y={12} fill="#f2f2f2" fontSize={11} fontWeight={600}>
               Temperature {t}
             </text>
             {EXAMPLE.map((e, i) => {
@@ -50,11 +50,11 @@ function TemperatureDiagram() {
               const w = Math.max(2, probs[i] * barMax);
               return (
                 <g key={e.token}>
-                  <text x={x0 + 4} y={y + barH - 3} fill="#8d97a8" fontSize={10}>
+                  <text x={x0 + 4} y={y + barH - 3} fill="#8f8f8f" fontSize={10}>
                     {e.token}
                   </text>
-                  <rect x={x0 + labelW} y={y} width={w} height={barH} rx={2} fill="#f0b54a" />
-                  <text x={x0 + labelW + w + 3} y={y + barH - 3} fill="#8d97a8" fontSize={9}>
+                  <rect x={x0 + labelW} y={y} width={w} height={barH} rx={0} fill="#f2f2f2" />
+                  <text x={x0 + labelW + w + 3} y={y + barH - 3} fill="#8f8f8f" fontSize={9}>
                     {Math.round(probs[i] * 100)}%
                   </text>
                 </g>

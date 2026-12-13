@@ -7,7 +7,7 @@ export interface ChartSeries {
   points: Point[];
 }
 
-/** Series colours from the dataviz dark categorical order, checked against the #1d2533 panel. */
+/** Series colours from the dataviz dark categorical order, checked against the #141414 panel. */
 export const SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 
 const WIDTH = 640;
