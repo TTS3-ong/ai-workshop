@@ -81,7 +81,7 @@
   "publish": {
     "provider": "github",
     "owner": "TTS3-ong",
-    "repo": "ai-workshop-releases",
+    "repo": "ai-workshop",
     "releaseType": "draft"
   }
 }

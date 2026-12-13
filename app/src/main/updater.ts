@@ -1,7 +1,7 @@
 import type { UpdateState } from '../shared/types';
 
 /** The public repository that holds the installers and the update information. */
-export const RELEASES = { owner: 'TTS3-ong', repo: 'ai-workshop-releases' } as const;
+export const RELEASES = { owner: 'TTS3-ong', repo: 'ai-workshop' } as const;
 export const DOWNLOAD_PAGE = `https://github.com/${RELEASES.owner}/${RELEASES.repo}/releases/latest`;
 
 /** True when both are plain x.y.z versions and candidate is higher. */

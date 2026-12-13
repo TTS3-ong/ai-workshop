@@ -39,9 +39,7 @@ The end-to-end tests use the engine environment at `../engine/.venv` (create it 
 
 ## Release a new version
 
-Installers are built by GitHub Actions (`.github/workflows/release.yml`) and published to the public repository [`TTS3-ong/ai-workshop-releases`](https://github.com/TTS3-ong/ai-workshop-releases); this source repository stays private.
-
-Once, in this repository's **Settings → Secrets and variables → Actions**, save a fine-grained personal access token as `RELEASES_TOKEN`. It needs access to `ai-workshop-releases` only, with **Contents: Read and write**.
+Installers are built by GitHub Actions (`.github/workflows/release.yml`) and published as releases of this repository, [`TTS3-ong/ai-workshop`](https://github.com/TTS3-ong/ai-workshop/releases). The workflow uses GitHub's built-in token; no secret needs to be saved.
 
 For each release:
 
@@ -55,4 +53,4 @@ For each release:
 
 3. The workflow checks that the tag matches `app/package.json`, creates a draft release, builds the Windows, macOS and Linux installers, and publishes the release once all three are uploaded. If a build fails, the draft stays unpublished.
 
-The installers appear at <https://github.com/TTS3-ong/ai-workshop-releases/releases/latest>. Installed apps find the new version there when they start.
+The installers appear at <https://github.com/TTS3-ong/ai-workshop/releases/latest>. Installed apps find the new version there when they start.

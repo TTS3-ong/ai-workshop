@@ -142,7 +142,7 @@ describe('createUpdates', () => {
   it('opens the download page', async () => {
     const { updates, opened } = setup(fakeUpdater({}).u, 'darwin');
     await updates.openDownloadPage();
-    expect(opened).toEqual(['https://github.com/TTS3-ong/ai-workshop-releases/releases/latest']);
+    expect(opened).toEqual(['https://github.com/TTS3-ong/ai-workshop/releases/latest']);
   });
 
   it('turns off automatic download and install before checking', async () => {
