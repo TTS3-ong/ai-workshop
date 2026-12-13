@@ -1,0 +1,63 @@
+name: Release
+
+# Pushing a tag v<version> builds the installers and publishes them to the public releases repository.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  RELEASES_REPO: TTS3-ong/ai-workshop-releases
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the app version
+        working-directory: app
+        run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --repo "$RELEASES_REPO" --draft
+          --title "AI Workshop ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+
+  build:
+    needs: draft
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, platform: win }
+          - { os: macos-latest, platform: mac }
+          - { os: ubuntu-latest, platform: linux }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run fetch-uv
+      - name: Build the installer and upload it to the draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: npx electron-builder --${{ matrix.platform }} --publish always
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$RELEASES_REPO" --draft=false

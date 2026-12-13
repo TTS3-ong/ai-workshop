@@ -36,3 +36,23 @@ The end-to-end tests use the engine environment at `../engine/.venv` (create it 
 | `AIW_USER_DATA` | Use this folder for settings and data instead of the system's app-data folder. |
 | `AIW_E2E` | Set to `1` by the end-to-end tests; enables test hooks in development builds. |
 | `AIW_E2E_INSTALL` | Set to `1` to run the real install test (`tests/e2e/install.spec.ts`). |
+
+## Release a new version
+
+Installers are built by GitHub Actions (`.github/workflows/release.yml`) and published to the public repository [`TTS3-ong/ai-workshop-releases`](https://github.com/TTS3-ong/ai-workshop-releases); this source repository stays private.
+
+Once, in this repository's **Settings → Secrets and variables → Actions**, save a fine-grained personal access token as `RELEASES_TOKEN`. It needs access to `ai-workshop-releases` only, with **Contents: Read and write**.
+
+For each release:
+
+1. Raise `version` in `app/package.json` (it is the only place the version lives) and commit.
+2. Push the commit, then tag it `v<version>` and push the tag:
+
+   ```bash
+   git tag v0.3.0
+   git push origin v0.3.0
+   ```
+
+3. The workflow checks that the tag matches `app/package.json`, creates a draft release, builds the Windows, macOS and Linux installers, and publishes the release once all three are uploaded. If a build fails, the draft stays unpublished.
+
+The installers appear at <https://github.com/TTS3-ong/ai-workshop-releases/releases/latest>. Installed apps find the new version there when they start.
