@@ -87,6 +87,11 @@ def export_hf(run: Run, folder: Path, data_dir: Path) -> None:
         else:
             _save_own_model(ckpt, folder)
         _hf_tokenizer(run).save_pretrained(str(folder))
+        # Name the class every transformers version knows, and keep spaces exactly as the model wrote them.
+        cfg_path = folder / "tokenizer_config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg.update(tokenizer_class="PreTrainedTokenizerFast", clean_up_tokenization_spaces=False)
+        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     except BaseException:
         for p in folder.iterdir():  # leave nothing half-written behind
             shutil.rmtree(p) if p.is_dir() else p.unlink()

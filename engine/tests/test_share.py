@@ -135,3 +135,99 @@ def test_export_right_after_training_ends_waits_for_the_trainer_to_exit(client, 
     manager.thread.start()
     r = client.post(f"/runs/{rid}/export", json={"path": str(tmp_path / "x.aiw")})
     assert r.status_code == 200
+
+
+def _exported(client, tmp_path):
+    path = tmp_path / "a.aiw"
+    client.post(f"/runs/{trained(client)}/export", json={"path": str(path)})
+    return path
+
+
+def _settings_of(path):
+    with zipfile.ZipFile(path) as z:
+        return json.loads(z.read("run.json"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: s.update(preset=["x"]),  # unhashable: used to break the Runs list for good
+        lambda s: s.pop("train"),
+        lambda s: s.update(train={"max_steps": "lots", "batch_size": 4}),
+        lambda s: s.update(kind="mystery"),
+        lambda s: s.update(tokenizer=None),
+        lambda s: s.update(clean=[1]),
+        lambda s: s.update(source=7),
+    ],
+)
+def test_a_file_with_broken_settings_is_refused_and_the_runs_list_still_loads(client, tmp_path, change):
+    path, bad = _exported(client, tmp_path), tmp_path / "bad.aiw"
+    meta = _settings_of(path)
+    change(meta["settings"])
+    _rewrite(path, bad, run_json=json.dumps(meta))
+    before = len(client.get("/runs").json())
+    r = client.post("/runs/import", json={"path": str(bad)})
+    assert r.status_code == 400 and r.json()["error"] == "This file is not an AI Workshop model."
+    runs = client.get("/runs")
+    assert runs.status_code == 200 and len(runs.json()) == before
+
+
+@pytest.mark.parametrize(
+    "tokenizer",
+    [
+        json.dumps({}),
+        json.dumps({"kind": "char", "chars": [chr(0x4E00 + i) for i in range(500)]}),  # more symbols than the model knows
+        json.dumps({"kind": "bpe", "tokenizer": "not a tokenizer"}),
+    ],
+)
+def test_a_tokenizer_that_does_not_fit_the_model_is_refused(client, tmp_path, tokenizer):
+    path, bad = _exported(client, tmp_path), tmp_path / "bad.aiw"
+    _rewrite(path, bad, tokenizer_json=tokenizer)
+    r = client.post("/runs/import", json={"path": str(bad)})
+    assert r.status_code == 400 and r.json()["error"] == "This file is not an AI Workshop model."
+
+
+def test_checking_a_shared_model_never_builds_it_in_memory(client, tmp_path, monkeypatch):
+    # A tiny file could otherwise ask for a model of any size just to be checked.
+    import aiw_engine.share as share
+
+    built_on = []
+    real = share.GPT
+
+    def spy(cfg):
+        built_on.append(torch.empty(0).device.type)
+        return real(cfg)
+
+    monkeypatch.setattr(share, "GPT", spy)
+    assert client.post("/runs/import", json={"path": str(_exported(client, tmp_path))}).status_code == 200
+    assert built_on == ["meta"]
+
+
+def test_an_import_that_fails_part_way_leaves_no_run_behind(tmp_path, monkeypatch):
+    from aiw_engine.runs import Run
+
+    store = RunStore(tmp_path / "runs")
+    with TestClient(create_app(tmp_path / "data"), base_url=BASE) as c:
+        path = _exported(c, tmp_path)
+
+    def full(self, state):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Run, "save_checkpoint", full)
+    with pytest.raises(OSError):
+        import_aiw(store, path)
+    assert store.list() == [] and list((tmp_path / "runs").iterdir()) == []
+
+
+def test_an_exported_file_holds_no_local_folder_paths(tmp_path):
+    store = RunStore(tmp_path / "runs")
+    with TestClient(create_app(tmp_path / "data"), base_url=BASE) as c:
+        rid = trained(c)
+    run = store.get(rid) if (tmp_path / "runs" / rid).exists() else RunStore(tmp_path / "data" / "runs").get(rid)
+    run.settings["source"] = "/home/alice/texts/my poems.txt"
+    run.settings["dataset"] = "C:\\Users\\alice\\chats\\talks.jsonl"
+    run._write_meta()
+    export_aiw(run, tmp_path / "x.aiw")
+    s = _settings_of(tmp_path / "x.aiw")["settings"]
+    assert s["source"] == "my poems.txt" and s["dataset"] == "talks.jsonl"
+    assert "alice" not in json.dumps(s)

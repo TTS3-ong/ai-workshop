@@ -5,6 +5,7 @@ import { version as APP_VERSION } from '../../package.json';
 import { DOWNLOADABLE } from '../shared/catalog';
 import { APP_NAME } from '../shared/types';
 import { windowIcon } from './app-icon';
+import { withAiwExtension } from './share-path';
 import { EngineProcess } from './engine';
 import { Installer } from './installer';
 import { createHandlers, type Handlers } from './ipc';
@@ -194,7 +195,7 @@ app.whenReady().then(async () => {
       const aiw = [{ name: 'AI Workshop models', extensions: ['aiw'] }];
       if (kind === 'save-aiw') {
         const r = await dialog.showSaveDialog({ defaultPath: defaultName, filters: aiw });
-        return r.canceled ? null : (r.filePath ?? null);
+        return r.canceled || !r.filePath ? null : withAiwExtension(r.filePath);
       }
       const r = await dialog.showOpenDialog(
         kind === 'open-aiw'

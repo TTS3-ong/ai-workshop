@@ -101,7 +101,11 @@ def _chunks(text: str, size: int = 1 << 16):
 
 
 def load_tokenizer(path: Path) -> Tokenizer:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return tokenizer_from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def tokenizer_from_json(data: dict) -> Tokenizer:
+    """A tokenizer from what save() wrote."""
     if data["kind"] == "char":
         return CharTokenizer(data["chars"])
     if data["kind"] == "bpe":

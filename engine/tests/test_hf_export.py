@@ -74,3 +74,13 @@ def test_a_folder_that_is_not_empty_is_refused(tmp_path):
     with pytest.raises(ValueError, match="Choose an empty folder"):
         export_hf(run, out, tmp_path)
     assert [p.name for p in out.iterdir()] == ["keep.txt"]
+
+
+def test_the_tokenizer_files_load_in_older_transformers_too(tmp_path):
+    import json
+
+    run, _ = own_run(tmp_path, CharTokenizer.train(TEXT))
+    export_hf(run, tmp_path / "out", tmp_path)
+    cfg = json.loads((tmp_path / "out" / "tokenizer_config.json").read_text())
+    assert cfg["tokenizer_class"] == "PreTrainedTokenizerFast"
+    assert cfg["clean_up_tokenization_spaces"] is False

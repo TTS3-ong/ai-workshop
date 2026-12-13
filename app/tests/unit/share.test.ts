@@ -13,3 +13,10 @@ test('the import message names the run, and the open model to download when one 
     'Imported Chat. It is in the list below. To use it, first download SmolLM2 135M in the fine-tuning step.',
   );
 });
+
+test('a saved file always ends in .aiw, so the import dialog finds it (Linux does not add it)', async () => {
+  const { withAiwExtension } = await import('../../src/main/share-path');
+  expect(withAiwExtension('/home/me/bard')).toBe('/home/me/bard.aiw');
+  expect(withAiwExtension('/home/me/bard.aiw')).toBe('/home/me/bard.aiw');
+  expect(withAiwExtension('C:\\me\\Bard.AIW')).toBe('C:\\me\\Bard.AIW');
+});

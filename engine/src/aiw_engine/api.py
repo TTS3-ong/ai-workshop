@@ -722,6 +722,8 @@ def create_app(
             run = import_aiw(store, Path(body.path))
         except ShareError as exc:
             raise ApiError(400, str(exc)) from None
+        except OSError as exc:
+            raise ApiError(400, f"The model could not be added: {exc.strerror or exc}") from None
         key = run.settings.get("open_model") if run.settings.get("kind") == "open" else None
         needs = None
         if key and not is_downloaded(data_dir, key):

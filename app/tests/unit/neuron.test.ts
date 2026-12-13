@@ -30,6 +30,7 @@ test('pulses run faster while the model is learning', () => {
 test('paused stops every motion at once and finished fades out', () => {
   expect(renderToStaticMarkup(createElement(NeuronAnim, { state: 'paused', fast: false }))).toContain('class="neuron-anim paused"');
   const css = readFileSync('src/renderer/styles.css', 'utf8');
-  expect(css).toMatch(/\.neuron-anim\.paused \*\s*\{[^}]*animation-play-state:\s*paused/);
   expect(css).toMatch(/\.neuron-anim\.finished\s*\{[^}]*opacity:\s*0/);
+  // Paused stops at once; faded out, it must not keep animating unseen.
+  expect(css).toMatch(/\.neuron-anim\.paused \*,\s*\.neuron-anim\.finished \*\s*\{[^}]*animation-play-state:\s*paused/);
 });

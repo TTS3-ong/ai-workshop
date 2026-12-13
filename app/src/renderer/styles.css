@@ -430,7 +430,7 @@ mark {
   animation: neuron-pulse var(--pulse) linear infinite;
 }
 .neuron-anim .node { fill: var(--panel); stroke: var(--muted); stroke-width: 1; animation: neuron-node var(--pulse) ease-in-out infinite; }
-.neuron-anim.paused * { animation-play-state: paused; }
+.neuron-anim.paused *, .neuron-anim.finished * { animation-play-state: paused; }
 .neuron-anim.finished { opacity: 0; }
 @keyframes neuron-pulse { 60%, 100% { stroke-dashoffset: -100; } }
 @keyframes neuron-node { 0%, 100% { fill: var(--panel); } 15% { fill: var(--text); } }
