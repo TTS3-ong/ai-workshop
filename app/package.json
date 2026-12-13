@@ -13,7 +13,8 @@
     "e2e": "playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "fetch-uv": "node scripts/fetch-uv.mjs",
-    "dist:dir": "electron-builder --linux dir --publish never"
+    "dist:dir": "electron-builder --linux dir --publish never",
+    "icon": "node scripts/make-icon.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",

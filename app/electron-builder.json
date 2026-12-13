@@ -1,8 +1,10 @@
 {
   "appId": "com.aiworkshop.app",
   "productName": "AI Workshop",
+  "icon": "build/icon.png",
   "directories": {
-    "output": "dist"
+    "output": "dist",
+    "buildResources": "build"
   },
   "files": [
     "out/**/*",

@@ -12,6 +12,7 @@ import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
 import { TrainingStep } from './TrainingStep';
 import { pathMark } from './path-mark';
+import { Logo } from '../Logo';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -92,7 +93,9 @@ export function Workshop() {
         <div className="workshop">
           <nav className="path" aria-label="Steps">
             <header>
-              <h1>ai workshop</h1>
+              <h1>
+                <Logo size={24} /> ai workshop
+              </h1>
               {device && <p className="muted small">Connected to the engine ({device})</p>}
             </header>
             <ol>

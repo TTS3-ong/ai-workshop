@@ -6,6 +6,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { EngineUpdate, InstallFailed, Installing, NeedsSetup, reduceInstall, UseGpu, type InstallProgress } from './SetupPanel';
 import { SizeLadder } from './SizeLadder';
 import { UpdateBanner, UpdateCheck, UpdateNotes, useUpdates } from './UpdatePanel';
+import { Logo } from '../Logo';
 
 export function Launcher() {
   const [state, setState] = useState<LauncherState | null>(null);
@@ -122,7 +123,9 @@ export function Launcher() {
     <main className="launcher">
       <header>
         <div>
-          <h1>AI Workshop</h1>
+          <h1>
+            <Logo size={28} /> AI Workshop
+          </h1>
           <p className="tagline">Learn how language models are made by building your own.</p>
         </div>
         {state && !state.needsInstall && (
