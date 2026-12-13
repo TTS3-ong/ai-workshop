@@ -83,6 +83,11 @@ export interface LauncherState {
   marker: EngineMarker | null;
   system: { ramBytes: number; cpuCores: number; diskFreeBytes: number };
   needsInstall: boolean;
+  /**
+   * Set when an engine of another version is installed: it is updated instead of set up from scratch.
+   * 'engine' keeps Python and PyTorch; 'python' is a full setup, for when the engine's Python is gone.
+   */
+  engineUpdate: { fromStep: 'engine' | 'python' } | null;
   engine: EngineState;
   /** Engine GET /hardware, when the engine is ready. */
   hardware: Record<string, unknown> | null;

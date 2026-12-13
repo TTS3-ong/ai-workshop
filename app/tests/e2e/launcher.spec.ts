@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ENGINE_PYTHON, launchApp } from './launch';
 
 async function shutdown(app: ElectronApplication) {
@@ -55,5 +55,23 @@ test('a fresh machine is offered the first-time setup', async () => {
   const { app, launcher } = await launchApp();
   await expect(launcher.getByText('First-time setup')).toBeVisible({ timeout: 30_000 });
   await expect(launcher.getByRole('button', { name: 'Install engine' })).toBeVisible();
+  await app.close();
+});
+
+test('an engine of another version is updated from the engine step', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'aiw-e2e-'));
+  const engineDir = join(userData, 'data', 'engine');
+  const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');
+  mkdirSync(dirname(python), { recursive: true });
+  writeFileSync(python, ''); // not a real Python: the update fails at once, but only after starting at the engine step
+  writeFileSync(
+    join(engineDir, 'engine.json'),
+    JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }),
+  );
+  const { app, launcher } = await launchApp({}, userData);
+  await expect(launcher.getByRole('heading', { name: 'The engine needs an update' })).toBeVisible({ timeout: 30_000 });
+  await expect(launcher.getByText('First-time setup')).toHaveCount(0);
+  await launcher.getByRole('button', { name: 'Update engine' }).click();
+  await expect(launcher.getByText('Setup failed at: Installing the AI Workshop engine')).toBeVisible({ timeout: 60_000 });
   await app.close();
 });

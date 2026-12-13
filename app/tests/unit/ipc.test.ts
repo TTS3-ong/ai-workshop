@@ -67,6 +67,46 @@ function setup(opts: { marker?: boolean | string; install?: (onEvent: (e: Instal
   return { h: createHandlers(deps), engines, broadcasts, userDataDir };
 }
 
+/** An installed engine of another version, with or without its private Python environment. */
+function writeOldEngine(userDataDir: string, withVenv: boolean) {
+  const engineDir = join(userDataDir, 'data', 'engine');
+  mkdirSync(engineDir, { recursive: true });
+  writeFileSync(
+    join(engineDir, 'engine.json'),
+    JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }),
+  );
+  if (withVenv) {
+    const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');
+    mkdirSync(dirname(python), { recursive: true });
+    writeFileSync(python, '');
+  }
+}
+
+describe('engine updates', () => {
+  test('an engine of another version is updated from the engine step when its Python is there', async () => {
+    const { h, userDataDir } = setup();
+    writeOldEngine(userDataDir, true);
+    const s = await h.getLauncherState();
+    expect(s.needsInstall).toBe(true);
+    expect(s.engineUpdate).toEqual({ fromStep: 'engine' });
+  });
+
+  test('without its Python environment the update is a full setup', async () => {
+    const { h, userDataDir } = setup();
+    writeOldEngine(userDataDir, false);
+    expect((await h.getLauncherState()).engineUpdate).toEqual({ fromStep: 'python' });
+  });
+
+  test('a fresh machine and a current engine are not engine updates', async () => {
+    const fresh = setup();
+    const s = await fresh.h.getLauncherState();
+    expect(s.needsInstall).toBe(true);
+    expect(s.engineUpdate).toBeNull();
+    const current = setup({ marker: true });
+    expect((await current.h.getLauncherState()).engineUpdate).toBeNull();
+  });
+});
+
 describe('IPC handlers', () => {
   test('fresh machine needs setup', async () => {
     const { h } = setup();

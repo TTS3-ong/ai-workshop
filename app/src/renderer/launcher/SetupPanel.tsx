@@ -28,6 +28,23 @@ export function NeedsSetup({ state, onInstall }: { state: LauncherState; onInsta
   );
 }
 
+/** An engine of another version is installed: update it, keeping Python and PyTorch when they are there. */
+export function EngineUpdate({ fromStep, onUpdate }: { fromStep: 'engine' | 'python'; onUpdate: () => void }) {
+  return (
+    <section className="setup" aria-label="Engine update">
+      <h2>The engine needs an update</h2>
+      <p>
+        {fromStep === 'engine'
+          ? 'This version of AI Workshop comes with a new engine. Python and PyTorch are kept, so this takes a minute or two. Your models and runs are not touched.'
+          : "This version of AI Workshop comes with a new engine. Parts of the engine's folder are missing, so Python and PyTorch are downloaded again (a few gigabytes). Your models and runs are not touched."}
+      </p>
+      <button className="primary" onClick={onUpdate}>
+        Update engine
+      </button>
+    </section>
+  );
+}
+
 export function Installing({ progress }: { progress: Extract<InstallProgress, { phase: 'running' }> }) {
   return (
     <section className="setup" aria-label="Installing">

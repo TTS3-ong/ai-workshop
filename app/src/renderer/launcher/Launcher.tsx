@@ -3,7 +3,7 @@ import type { LauncherState } from '../../shared/types';
 import { formatParams } from '../format';
 import { HardwareCard } from './HardwareCard';
 import { SettingsPanel } from './SettingsPanel';
-import { InstallFailed, Installing, NeedsSetup, reduceInstall, type InstallProgress } from './SetupPanel';
+import { EngineUpdate, InstallFailed, Installing, NeedsSetup, reduceInstall, type InstallProgress } from './SetupPanel';
 import { SizeLadder } from './SizeLadder';
 
 export function Launcher() {
@@ -41,6 +41,14 @@ export function Launcher() {
     body = <Installing progress={install} />;
   } else if (install?.phase === 'failed') {
     body = <InstallFailed progress={install} onRetry={() => runInstall(install.step)} />;
+  } else if (state.needsInstall && state.engineUpdate) {
+    const { fromStep } = state.engineUpdate;
+    body = (
+      <>
+        <HardwareCard state={state} />
+        <EngineUpdate fromStep={fromStep} onUpdate={() => runInstall(fromStep)} />
+      </>
+    );
   } else if (state.needsInstall) {
     body = (
       <>

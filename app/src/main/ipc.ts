@@ -97,6 +97,7 @@ export function createHandlers(deps: HandlerDeps) {
     const g = await getGpu(refreshGpu);
     const torch = chooseTorch(g, deps.platform, deps.arch, deps.env.torchIndexUrl);
     const m = marker(torch.variant);
+    const outdated = torch.supported && m !== null && m.engineVersion !== REQUIRED_ENGINE_VERSION;
     const ready = engine?.state.status === 'ready';
     const hardware = ready ? (await engine!.request<Record<string, unknown>>('GET', '/hardware')).data : null;
     const presets = ready ? (await engine!.request<PresetSummary[]>('GET', '/presets')).data : null;
@@ -106,6 +107,7 @@ export function createHandlers(deps: HandlerDeps) {
       marker: m,
       system: { ramBytes: totalmem(), cpuCores: cpus().length, diskFreeBytes: diskFree(settings.dataDir) },
       needsInstall: torch.supported ? needsInstall(m) : true,
+      engineUpdate: outdated ? { fromStep: existsSync(paths().venvPython) ? 'engine' : 'python' } : null,
       engine: engine?.state ?? { status: 'stopped' },
       hardware,
       presets: Array.isArray(presets) ? presets : null,
