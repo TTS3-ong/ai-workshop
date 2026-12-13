@@ -876,12 +876,21 @@ def create_app(
         await ws.accept()
         q: asyncio.Queue = asyncio.Queue()
         manager.subscribe(run_id, asyncio.get_running_loop(), q)
+        # Also listen for the app hanging up: a paused run sends nothing, and a connection
+        # that only notices a close when it next sends would keep the engine from exiting.
+        hung_up = asyncio.ensure_future(ws.receive())
         try:
             while True:
-                await ws.send_json(await q.get())
+                event = asyncio.ensure_future(q.get())
+                await asyncio.wait({event, hung_up}, return_when=asyncio.FIRST_COMPLETED)
+                if not event.done():
+                    event.cancel()
+                    break
+                await ws.send_json(event.result())
         except WebSocketDisconnect:
             pass
         finally:
+            hung_up.cancel()
             manager.unsubscribe(run_id, q)
 
     return app

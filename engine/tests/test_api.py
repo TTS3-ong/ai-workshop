@@ -723,3 +723,42 @@ def test_resume_right_after_pause_waits_for_the_trainer_to_exit(client):
     r = client.post(f"/runs/{rid}/start")
     assert r.status_code == 200
     wait_status(client, rid, "finished")
+
+
+
+def test_the_engine_shuts_down_while_the_app_watches_a_quiet_run(tmp_path):
+    # A paused run sends no events; an open events connection must not keep the engine from exiting.
+    import asyncio
+    import contextlib
+    import socket
+    import threading
+
+    import uvicorn
+    import websockets
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    app = create_app(tmp_path)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 20
+    while not server.started and time.time() < deadline:
+        time.sleep(0.05)
+    rid = "quiet"
+    opened = threading.Event()
+
+    async def watch():
+        async with websockets.connect(f"ws://127.0.0.1:{port}/runs/{rid}/events") as ws:
+            opened.set()
+            with contextlib.suppress(Exception):
+                async for _ in ws:
+                    pass
+
+    client_thread = threading.Thread(target=lambda: asyncio.run(watch()), daemon=True)
+    client_thread.start()
+    assert opened.wait(10)
+    server.should_exit = True
+    thread.join(10)
+    assert not thread.is_alive()
