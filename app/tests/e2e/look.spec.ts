@@ -39,3 +39,19 @@ test('the launcher has the new look', async () => {
   expect(fonts[3]).toMatch(/^"?IBM Plex Mono/);
   await app.close();
 });
+
+test('the launcher name types out and then stays', async () => {
+  const { app, launcher } = await launchApp();
+  await expect(launcher.getByRole('heading', { name: 'AI Workshop' })).toBeVisible({ timeout: 30_000 });
+  await expect(launcher.locator('h1 .typed')).toHaveText('AI Workshop', { timeout: 3_000 });
+  await app.close();
+});
+
+test('with reduced motion the full name shows at once', async () => {
+  const { app, launcher } = await launchApp();
+  await launcher.emulateMedia({ reducedMotion: 'reduce' });
+  await launcher.reload();
+  await expect(launcher.locator('h1 .typed')).toHaveText('AI Workshop', { timeout: 500 });
+  expect(await launcher.locator('h1 .cursor').evaluate((e) => getComputedStyle(e).animationName)).toBe('none');
+  await app.close();
+});

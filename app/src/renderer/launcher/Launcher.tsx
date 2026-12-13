@@ -7,6 +7,7 @@ import { EngineUpdate, InstallFailed, Installing, NeedsSetup, reduceInstall, Use
 import { SizeLadder } from './SizeLadder';
 import { UpdateBanner, UpdateCheck, UpdateNotes, useUpdates } from './UpdatePanel';
 import { Logo } from '../Logo';
+import { TypedName } from './TypedName';
 
 export function Launcher() {
   const [state, setState] = useState<LauncherState | null>(null);
@@ -124,7 +125,7 @@ export function Launcher() {
       <header>
         <div>
           <h1>
-            <Logo size={28} /> AI Workshop
+            <Logo size={28} /> <TypedName text="AI Workshop" />
           </h1>
           <p className="tagline">Learn how language models are made by building your own.</p>
         </div>

@@ -126,7 +126,9 @@ export function Workshop() {
           </nav>
           <main className="stage">
             <EngineBanner />
-            {stepView(current)}
+            <div key={current} className="step-enter">
+              {stepView(current)}
+            </div>
           </main>
         </div>
         </RunsChangedContext.Provider>
