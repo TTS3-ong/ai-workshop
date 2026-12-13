@@ -100,3 +100,17 @@ test('the path marks the current step, finished steps and the rest', () => {
   expect(pathMark(false, true)).toBe('[x]');
   expect(pathMark(false, false)).toBe('[ ]');
 });
+
+test('neighbouring token chips are easy to tell apart', () => {
+  expect(rule(css, '.tokens li.even')).toMatch(/background:\s*var\(--line\)/);
+  expect(rule(css, '.tokens li.odd')).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--muted\)/);
+});
+
+test('other buttons are near-black with a thin grey border', () => {
+  expect(rule(css, 'button')).toMatch(/background:\s*var\(--ink\)/);
+  expect(rule(css, 'button')).toMatch(/border:\s*1px solid var\(--line\)/);
+});
+
+test('see-through backgrounds are grey, not tinted', () => {
+  for (const m of css.matchAll(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+)/g)) expect(new Set([m[1], m[2], m[3]]).size, m[0]).toBe(1);
+});
