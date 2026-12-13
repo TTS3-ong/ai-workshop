@@ -132,7 +132,7 @@ export class Installer {
         await exec(uv, ['venv', paths.venvDir, '--python', PYTHON_VERSION, '--python-preference', 'only-managed', '--clear']);
         return null;
       case 'torch':
-        await exec(uv, ['pip', 'install', '--python', paths.venvPython, 'torch', ...(choice.indexUrl ? ['--index-url', choice.indexUrl] : [])]);
+        await exec(uv, ['pip', 'install', '--python', paths.venvPython, ...torchInstallArgs(choice)]);
         return null;
       case 'engine':
         await exec(uv, ['pip', 'install', '--python', paths.venvPython, paths.engineSource]);
@@ -151,6 +151,12 @@ export class Installer {
             "PyTorch was installed but can't use your NVIDIA GPU. Updating the NVIDIA driver usually fixes this.",
           );
         }
+        if (choice.variant.startsWith('rocm-') && info.cuda !== true) {
+          throw new StepFailed(
+            "PyTorch was installed but can't use your AMD GPU. Updating the AMD graphics driver usually fixes this. " +
+              'On Linux, your user also needs to be in the render and video groups.',
+          );
+        }
         if (choice.variant === 'mps' && info.mps !== true) {
           throw new StepFailed("PyTorch was installed but can't use the Apple Silicon GPU. Updating macOS usually fixes this.");
         }
@@ -165,6 +171,18 @@ export class Installer {
       }
     }
   }
+}
+
+/**
+ * What `uv pip install` gets for PyTorch. AMD's build is torch[device-<gfx>] from AMD's index; uv
+ * prefers --extra-index-url over --index-url, so torch and ROCm come from AMD and the rest from PyPI.
+ */
+function torchInstallArgs(choice: TorchChoice): string[] {
+  if (choice.variant.startsWith('rocm-') && choice.indexUrl) {
+    const gfx = choice.variant.slice('rocm-'.length);
+    return [`torch[device-${gfx}]`, '--index-url', 'https://pypi.org/simple', '--extra-index-url', choice.indexUrl];
+  }
+  return ['torch', ...(choice.indexUrl ? ['--index-url', choice.indexUrl] : [])];
 }
 
 function writeMarker(file: string, marker: EngineMarker): void {

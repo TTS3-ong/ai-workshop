@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { gfxForDevice, gfxFromTargetVersion } from '../../src/main/amd-gpus';
+import { gfxForDevice, gfxFromTargetVersion, ROCM_INDEX } from '../../src/main/amd-gpus';
 import { chooseTorch, detectGpu, WINDOWS_GPU_QUERY, type GpuInfo, type SysFs } from '../../src/main/hardware';
 import type { CommandRunner } from '../../src/main/runner';
 
@@ -206,6 +206,20 @@ describe('chooseTorch', () => {
   });
   test('no GPU on Linux/Windows uses the CPU build', () => {
     expect(chooseTorch(none, 'linux', 'x64')).toEqual({ variant: 'cpu', indexUrl: PT + 'cpu', supported: true, note: null });
+  });
+  const amd = (gfxTarget: string | null, name = 'AMD Radeon RX 7900 XTX'): GpuInfo => ({ kind: 'amd', name, vramBytes: 1, driverVersion: null, gfxTarget });
+  test.each(['win32', 'linux'] as const)('a supported AMD card on %s gets AMD\'s build', (platform) => {
+    expect(chooseTorch(amd('gfx1100'), platform, 'x64')).toEqual({ variant: 'rocm-gfx1100', indexUrl: ROCM_INDEX, supported: true, note: null });
+  });
+  test.each([
+    [null, 'Radeon RX 580'],
+    ['gfx906', 'Radeon VII'],
+  ])('an AMD chip AMD does not build for (%s) uses the CPU and says why', (gfx, name) => {
+    const c = chooseTorch(amd(gfx, name), 'win32', 'x64');
+    expect(c).toEqual({
+      variant: 'cpu', indexUrl: PT + 'cpu', supported: true,
+      note: `Your AMD card (${name}) isn't supported by AMD's PyTorch, so training uses the processor (CPU).`,
+    });
   });
   test('override replaces the index', () => {
     expect(chooseTorch(none, 'linux', 'x64', 'https://pypi.org/simple').indexUrl).toBe('https://pypi.org/simple');

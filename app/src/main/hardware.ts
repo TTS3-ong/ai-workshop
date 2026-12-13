@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import type { GpuInfo, TorchChoice } from '../shared/types';
-import { gfxForDevice, gfxFromTargetVersion, isRocmTarget } from './amd-gpus';
+import { gfxForDevice, gfxFromTargetVersion, isRocmTarget, ROCM_INDEX } from './amd-gpus';
 import type { CommandRunner } from './runner';
 
 export type { GpuInfo, TorchChoice };
@@ -189,6 +189,17 @@ function pick(gpu: GpuInfo, platform: NodeJS.Platform, arch: string): TorchChoic
       note:
         `Your NVIDIA driver (${gpu.driverVersion}) is too old for GPU training. ` +
         `Update it to version ${OLDEST_DRIVER} or newer to use your GPU; until then the CPU is used.`,
+    };
+  }
+  if (gpu.kind === 'amd') {
+    if (isRocmTarget(gpu.gfxTarget)) {
+      return { variant: `rocm-${gpu.gfxTarget}`, indexUrl: ROCM_INDEX, supported: true, note: null };
+    }
+    return {
+      variant: 'cpu',
+      indexUrl: PYTORCH_INDEX + 'cpu',
+      supported: true,
+      note: `Your AMD card (${gpu.name ?? 'AMD GPU'}) isn't supported by AMD's PyTorch, so training uses the processor (CPU).`,
     };
   }
   return { variant: 'cpu', indexUrl: PYTORCH_INDEX + 'cpu', supported: true, note: null };

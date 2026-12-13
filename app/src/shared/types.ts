@@ -28,7 +28,8 @@ export interface GpuInfo {
 
 /** Which PyTorch build to install for this machine. */
 export interface TorchChoice {
-  variant: 'cu130' | 'cu128' | 'cu126' | 'mps' | 'cpu';
+  /** rocm-<gfx target>: AMD's build for that chip, e.g. rocm-gfx1100. */
+  variant: 'cu130' | 'cu128' | 'cu126' | `rocm-${string}` | 'mps' | 'cpu';
   /** Package index to install torch from; null = the default (PyPI). */
   indexUrl: string | null;
   /** False when this machine can't run the engine at all. */

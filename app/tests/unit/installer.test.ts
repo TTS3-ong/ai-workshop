@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { Installer, needsInstall, readMarker, VERIFY_SCRIPT, type InstallEvent } from '../../src/main/installer';
 import { appPaths } from '../../src/main/paths';
 import type { RunOptions } from '../../src/main/runner';
+import { ROCM_INDEX } from '../../src/main/amd-gpus';
 import { REQUIRED_ENGINE_VERSION, type TorchChoice } from '../../src/shared/types';
 
 const CPU: TorchChoice = { variant: 'cpu', indexUrl: 'https://download.pytorch.org/whl/cpu', supported: true, note: null };
@@ -21,7 +22,7 @@ function setup(choice: TorchChoice = CPU, outcomes: Partial<Record<string, { cod
     cmd === paths.venvPython ? 'verify'
       : args[0] === 'python' ? 'python'
       : args[0] === 'venv' ? 'venv'
-      : args.includes('torch') ? 'torch'
+      : args.some((a) => a === 'torch' || a.startsWith('torch[')) ? 'torch'
       : 'engine';
   const run = async (cmd: string, args: string[], opts: RunOptions) => {
     calls.push({ cmd, args, opts });
@@ -34,6 +35,33 @@ function setup(choice: TorchChoice = CPU, outcomes: Partial<Record<string, { cod
   const events: InstallEvent[] = [];
   return { paths, calls, installer, events, onEvent: (e: InstallEvent) => events.push(e) };
 }
+
+const ROCM: TorchChoice = { variant: 'rocm-gfx1100', indexUrl: ROCM_INDEX, supported: true, note: null };
+
+describe('Installer: AMD', () => {
+  test("installs the card's build from AMD's index, with PyPI for everything else", async () => {
+    const s = setup(ROCM, { verify: { code: 0, output: '{"torch": "2.11.0+rocm10.0.0", "engine": "0.1.0", "cuda": true, "mps": false}' } });
+    expect(await s.installer.install(s.onEvent)).toBe(true);
+    expect([s.calls[2].cmd, ...s.calls[2].args]).toEqual([
+      '/bin/uv', 'pip', 'install', '--python', s.paths.venvPython, 'torch[device-gfx1100]',
+      '--index-url', 'https://pypi.org/simple', '--extra-index-url', ROCM_INDEX,
+    ]);
+    expect(s.events).toContainEqual(expect.objectContaining({ type: 'step', step: 'torch', label: expect.stringContaining('Downloading PyTorch (rocm-gfx1100)') }));
+    expect(readMarker(s.paths.markerFile)).toMatchObject({ variant: 'rocm-gfx1100', cuda: true });
+  });
+
+  test('a build that cannot use the card fails the check with AMD driver advice', async () => {
+    const s = setup(ROCM);
+    expect(await s.installer.install(s.onEvent)).toBe(false);
+    expect(s.events.at(-1)).toMatchObject({
+      type: 'error',
+      step: 'verify',
+      message:
+        "PyTorch was installed but can't use your AMD GPU. Updating the AMD graphics driver usually fixes this. " +
+        'On Linux, your user also needs to be in the render and video groups.',
+    });
+  });
+});
 
 describe('Installer', () => {
   test('happy path runs the five commands in order and writes the marker', async () => {
