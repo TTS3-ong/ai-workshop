@@ -1,0 +1,87 @@
+{
+  "appId": "com.aiworkshop.app",
+  "productName": "AI Workshop",
+  "directories": {
+    "output": "dist"
+  },
+  "files": [
+    "out/**/*",
+    "package.json"
+  ],
+  "npmRebuild": false,
+  "extraResources": [
+    {
+      "from": "../engine",
+      "to": "engine",
+      "filter": [
+        "pyproject.toml",
+        "src/**/*",
+        "!**/__pycache__/**"
+      ]
+    },
+    {
+      "from": "vendor/uv",
+      "to": "bin"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "artifactName": "AI-Workshop-Setup-${version}.${ext}"
+  },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "createDesktopShortcut": "always",
+    "createStartMenuShortcut": true,
+    "shortcutName": "AI Workshop",
+    "deleteAppDataOnUninstall": false
+  },
+  "mac": {
+    "target": [
+      {
+        "target": "dmg",
+        "arch": [
+          "arm64"
+        ]
+      },
+      {
+        "target": "zip",
+        "arch": [
+          "arm64"
+        ]
+      }
+    ],
+    "identity": "-",
+    "category": "public.app-category.education",
+    "artifactName": "AI-Workshop-${version}-${arch}-mac.${ext}"
+  },
+  "dmg": {
+    "artifactName": "AI-Workshop-${version}-${arch}.${ext}"
+  },
+  "linux": {
+    "target": [
+      {
+        "target": "AppImage",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "executableName": "ai-workshop",
+    "category": "Education",
+    "artifactName": "AI-Workshop-${version}.${ext}"
+  },
+  "publish": {
+    "provider": "github",
+    "owner": "TTS3-ong",
+    "repo": "ai-workshop-releases",
+    "releaseType": "draft"
+  }
+}

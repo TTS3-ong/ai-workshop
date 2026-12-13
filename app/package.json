@@ -1,8 +1,9 @@
 {
   "name": "ai-workshop",
   "productName": "AI Workshop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Learn how AI language models are made by building your own.",
+  "author": "AI Workshop",
   "private": true,
   "main": "out/main/index.js",
   "scripts": {
@@ -11,10 +12,12 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "fetch-uv": "node scripts/fetch-uv.mjs"
+    "fetch-uv": "node scripts/fetch-uv.mjs",
+    "dist:dir": "electron-builder --linux dir --publish never"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.1",
+    "electron-updater": "6.8.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -25,6 +28,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
