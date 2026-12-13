@@ -588,6 +588,8 @@ def create_app(
     @app.post("/runs/{run_id}/start")
     def start_run(run_id: str):
         run = get_run(run_id)
+        if manager.busy() and manager.stop_event.is_set():
+            manager.thread.join(10)  # paused, but the trainer thread is still freeing its memory
         if manager.busy():
             raise ApiError(409, "Another run is already training. Stop it first.")
         if run.status == "finished":

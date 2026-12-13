@@ -708,3 +708,18 @@ def test_manager_lets_go_of_the_trainer_and_frees_memory_after_a_job(monkeypatch
     manager.thread.join(5)
     gc.collect()
     assert ref() is None and released == [True]
+
+
+def test_resume_right_after_pause_waits_for_the_trainer_to_exit(client):
+    # "Paused" shows a moment before the training thread has finished freeing memory.
+    import threading
+
+    rid = client.post("/runs", json=run_body(train={"max_steps": 5, "batch_size": 4})).json()["id"]
+    manager = client.app.state.manager
+    manager.run_id = rid
+    manager.stop_event.set()
+    manager.thread = threading.Thread(target=time.sleep, args=(0.3,))
+    manager.thread.start()
+    r = client.post(f"/runs/{rid}/start")
+    assert r.status_code == 200
+    wait_status(client, rid, "finished")

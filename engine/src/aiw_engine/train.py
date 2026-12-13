@@ -227,6 +227,8 @@ class Trainer:
             self.model.train()
             if self.step == 0:
                 self._eval(emit)
+            else:
+                self._catch_up(emit)
 
             t0, tokens = time.perf_counter(), 0
             while self.step < self.cfg.max_steps:
@@ -266,9 +268,7 @@ class Trainer:
                 if self.step % self.cfg.eval_every == 0:
                     self._eval(emit)
                 if self.step % self.cfg.sample_every == 0:
-                    rec = {"type": "sample", "step": self.step, "text": self._sample()}
-                    self.run.append_sample({"step": rec["step"], "text": rec["text"]})
-                    emit(rec)
+                    self._emit_sample(emit)
                 if self.step % self.cfg.checkpoint_every == 0:
                     self._checkpoint()
                     emit({"type": "checkpoint", "step": self.step})
@@ -285,6 +285,18 @@ class Trainer:
                 self._fail(exc, emit)
         except Exception as exc:  # noqa: BLE001 - every failure must reach the user
             self._fail(exc, emit)
+
+    def _catch_up(self, emit: Callable[[dict], None]) -> None:
+        """Redo the loss check and sample a pause cut short at the step training resumes from."""
+        if self.step % self.cfg.eval_every == 0 and not any(m["step"] == self.step for m in self.run.metrics()):
+            self._eval(emit)
+        if self.step % self.cfg.sample_every == 0 and not any(x["step"] == self.step for x in self.run.samples()):
+            self._emit_sample(emit)
+
+    def _emit_sample(self, emit: Callable[[dict], None]) -> None:
+        rec = {"type": "sample", "step": self.step, "text": self._sample()}
+        self.run.append_sample({"step": rec["step"], "text": rec["text"]})
+        emit(rec)
 
     def _eval(self, emit: Callable[[dict], None]) -> None:
         train_loss, val_loss = self._estimate_loss()

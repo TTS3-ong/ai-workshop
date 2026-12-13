@@ -259,3 +259,32 @@ def test_pause_during_sample_stops_it_at_once(setup):
     assert "sample" not in {e["type"] for e in events}
     assert events[-1] == {"type": "stopped", "step": 5}
     assert setup.run.status == "paused" and t.model.training
+
+
+def test_resume_redoes_a_loss_check_that_a_pause_interrupted(setup):
+    cfg = TrainConfig(max_steps=20, batch_size=8, eval_every=10, eval_batches=2, sample_every=1000,
+                      checkpoint_every=1000)
+    t = make_trainer(setup, cfg)
+    t.run_loop(lambda e: None, lambda: t.step == 20 and not t.model.training)  # paused in the last loss check
+    assert setup.run.status == "paused" and [m["step"] for m in setup.run.metrics()] == [0, 10]
+    events = []
+    make_trainer(setup, cfg).run_loop(events.append, lambda: False)
+    assert [m["step"] for m in setup.run.metrics()] == [0, 10, 20]
+    assert [e["type"] for e in events] == ["eval", "finished"]
+
+
+def test_resume_redoes_a_sample_that_a_pause_interrupted(setup):
+    cfg = TrainConfig(max_steps=20, batch_size=8, eval_every=1000, eval_batches=1, sample_every=10,
+                      sample_tokens=50, checkpoint_every=1000)
+    t = make_trainer(setup, cfg)
+    orig, calls = t.model.generate, [0]
+
+    def generate(*a, **k):
+        calls[0] += 1
+        return orig(*a, **k)
+
+    t.model.generate = generate
+    t.run_loop(lambda e: None, lambda: t.step == 20 and calls[0] > 50)  # paused in the second sample
+    assert setup.run.status == "paused" and [s["step"] for s in setup.run.samples()] == [10]
+    make_trainer(setup, cfg).run_loop(lambda e: None, lambda: False)
+    assert [s["step"] for s in setup.run.samples()] == [10, 20]
