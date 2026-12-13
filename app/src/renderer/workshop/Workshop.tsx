@@ -11,6 +11,7 @@ import { RunsView } from './RunsView';
 import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
 import { TrainingStep } from './TrainingStep';
+import { pathMark } from './path-mark';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -91,7 +92,7 @@ export function Workshop() {
         <div className="workshop">
           <nav className="path" aria-label="Steps">
             <header>
-              <h1>Workshop</h1>
+              <h1>ai workshop</h1>
               {device && <p className="muted small">Connected to the engine ({device})</p>}
             </header>
             <ol>
@@ -102,6 +103,9 @@ export function Workshop() {
                 return (
                   <li key={p.key} className={cls}>
                     <button disabled={!s.enabled} aria-current={p.key === current ? 'step' : undefined} onClick={() => goTo(p.key)}>
+                      <span className="mark" aria-hidden="true">
+                        {pathMark(p.key === current, !!choice)}
+                      </span>
                       <span className="num">{i + 1}</span>{' '}
                       <span className="title">{p.title}</span>{' '}
                       <span className="note">{s.reason ?? choice ?? ''}</span>
@@ -111,7 +115,10 @@ export function Workshop() {
               })}
             </ol>
             <button className={`runs-link ${current === 'runs' ? 'current' : ''}`} onClick={() => goTo('runs')}>
-              Runs <span className="note">Saved training runs and Compare</span>
+              <span className="mark" aria-hidden="true">
+                {pathMark(current === 'runs', false)}
+              </span>
+              <span className="title">Runs</span> <span className="note">Saved training runs and Compare</span>
             </button>
           </nav>
           <main className="stage">

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { pathMark } from '../../src/renderer/workshop/path-mark';
 
 const APP = join(__dirname, '..', '..');
 const RENDERER = join(APP, 'src', 'renderer');
@@ -91,4 +92,11 @@ test('the main button is white with black text and still dims when disabled', ()
 
 test('the old highlights still stand out', () => {
   expect(rule(css, 'mark')).toMatch(/background:\s*var\(--raise\)/);
+});
+
+test('the path marks the current step, finished steps and the rest', () => {
+  expect(pathMark(true, false)).toBe('[-]');
+  expect(pathMark(true, true)).toBe('[-]');
+  expect(pathMark(false, true)).toBe('[x]');
+  expect(pathMark(false, false)).toBe('[ ]');
 });

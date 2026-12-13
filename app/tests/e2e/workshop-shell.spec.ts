@@ -14,6 +14,16 @@ test('the workshop shows the guided path and locks steps until they are ready', 
     await expect(nav.getByRole('button', { name: new RegExp(`^${i + 1} ${name}( |$)`) })).toBeVisible();
   }
   await expect(nav.getByRole('button', { name: /^Runs/ })).toBeVisible();
+  const mark = (n: string) => nav.getByRole('listitem').filter({ hasText: n }).first().locator('.mark');
+  await expect(mark('Data')).toHaveText('[-]');
+  await expect(mark('Tokenizer')).toHaveText('[ ]');
+  await expect(w.getByRole('heading', { level: 1, name: 'ai workshop' })).toBeVisible();
+  const color = (n: string) =>
+    nav.getByRole('listitem').filter({ hasText: n }).first().locator('.title').evaluate((e) => getComputedStyle(e).color);
+  expect(await color('Tokenizer')).toBe('rgb(94, 94, 94)'); // locked: --dim
+  expect(await color('Data')).toBe('rgb(242, 242, 242)'); // current: --text
+  expect(await nav.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await expect(nav.getByRole('button', { name: /^Runs/ }).locator('.mark')).toHaveText('[ ]');
   await expect(w.getByRole('heading', { level: 2, name: 'Data' })).toBeVisible();
   await expect(nav.getByRole('button', { name: /^2 Tokenizer/ })).toBeDisabled();
   await expect(nav.getByText('Choose your data first.')).toBeVisible();

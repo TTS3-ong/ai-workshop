@@ -158,32 +158,32 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 .small { font-size: 13px; }
 .workshop { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
 
-/* The sidebar is the guided path: numbered stops joined by one line. */
-.path { border-right: 1px solid var(--line); padding: 22px 16px 22px 20px; display: flex; flex-direction: column; gap: 18px; }
+/* The sidebar is the guided path: a checkbox list, [-] current, [x] done, [ ] still to come. */
+.path { border-right: 1px solid var(--line); padding: 22px 16px 22px 20px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .path header h1 { font-size: 20px; }
-.path ol { list-style: none; margin: 0; padding: 0; position: relative; }
-.path ol::before { content: ''; position: absolute; left: 13px; top: 14px; bottom: 40px; width: 2px; background: var(--line); }
+.path ol { list-style: none; margin: 0; padding: 0; }
 .path li button {
-  position: relative; width: 100%; text-align: left; background: none; border: none; border-radius: 0;
-  display: grid; grid-template-columns: 28px 1fr; column-gap: 12px; padding: 7px 8px 7px 0;
+  width: 100%; text-align: left; background: none; border: none; border-radius: 0;
+  display: grid; grid-template-columns: 3ch 2ch minmax(0, 1fr); column-gap: 8px; align-items: baseline; padding: 6px 8px 6px 0;
+  color: var(--muted);
 }
 .path li button:hover:not(:disabled) { background: var(--panel); }
 .path li button:disabled { opacity: 1; }
-.path .num {
-  grid-row: span 2; width: 28px; height: 28px; border-radius: 0; display: grid; place-items: center;
-  background: var(--ink); border: 2px solid var(--line); font-size: 13px; font-weight: 600; color: var(--muted);
-}
+.path .mark { white-space: pre; }
 .path .title { font-weight: 500; }
-.path .note { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
-.path li.locked .title { color: var(--muted); }
-.path li.done .num { background: var(--raise); border-color: var(--text); color: var(--text); }
-.path li.current .num { background: var(--text); border-color: var(--text); color: var(--ink); }
-.path li.current .title { color: var(--text); font-weight: 600; }
+.path .note { grid-column: 3; font-size: 12px; color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
+.path li.locked .title, .path li.locked .mark, .path li.locked .num { color: var(--dim); }
+.path li.current button { color: var(--text); }
+.path li.current .title { font-weight: 600; }
 .runs-link {
   margin-top: auto; text-align: left; background: none; border: 1px solid var(--line); border-radius: 0;
-  display: grid; gap: 2px; padding: 10px 12px; font-weight: 500;
+  display: grid; grid-template-columns: 3ch minmax(0, 1fr); column-gap: 8px; align-items: baseline; padding: 10px 12px; color: var(--muted);
 }
-.runs-link.current { border-color: var(--text); }
+.runs-link .mark { white-space: pre; }
+.runs-link .title { font-weight: 500; }
+.runs-link .note { grid-column: 2; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.runs-link.current { border-color: var(--text); color: var(--text); }
+.runs-link.current .title { font-weight: 600; }
 
 .stage { padding: 24px 32px 40px; overflow: auto; max-height: 100vh; }
 .engine-banner {
