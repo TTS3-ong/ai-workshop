@@ -7,9 +7,11 @@
   --muted: #8f8f8f;
   --dim: #5e5e5e;
   --error: #ec7d6e;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
 
   color-scheme: dark;
-  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: var(--sans);
   font-size: 15px;
   line-height: 1.5;
   background: var(--ink);
@@ -21,7 +23,7 @@ body { margin: 0; }
 
 h1, h2 { margin: 0; font-weight: 600; }
 h1 { font-size: 24px; letter-spacing: -0.01em; }
-h2 { font-size: 14px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
+h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
 
 button {
   font: inherit;
@@ -43,6 +45,9 @@ button.primary:hover:not(:disabled) { background: #d9d9d9; border-color: #d9d9d9
 button.big { width: 100%; padding: 13px; font-size: 17px; border-radius: 0; }
 button.link { background: none; border: none; padding: 4px 0; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 button.link:hover { color: var(--text); }
+
+/* Headings, navigation, buttons, labels and numbers are monospaced; running text stays in Plex Sans. */
+h1, h2, h3, button, nav, label, dt, th, code, pre, .params, .num, .loss-chart text, .chart-tip { font-family: var(--mono); }
 
 /* ---- launcher ---------------------------------------------------------- */
 .launcher {
@@ -220,7 +225,7 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 .preview {
   margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   background: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px;
-  font: 13px/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #c8c8c8;
+  font: 13px/1.5 var(--mono); color: #c8c8c8;
 }
 progress { accent-color: var(--text); width: 220px; height: 10px; }
 .card > p { margin: 0 0 10px; }
@@ -295,13 +300,13 @@ details > summary { cursor: pointer; font-weight: 500; }
 .do .card .actions { margin-top: 14px; justify-content: flex-start; }
 .samples { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; max-height: 420px; overflow: auto; }
 .samples li { border-left: 2px solid var(--line); padding-left: 10px; }
-.samples pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; color: var(--text); }
+.samples pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 13px; color: var(--text); }
 
 /* Generate step */
 .field textarea { font: inherit; background: var(--ink); color: var(--text); border: 1px solid var(--line); border-radius: 0; padding: 8px 10px; resize: vertical; }
 .field input[type='range'] { accent-color: var(--text); width: 200px; }
 .tabular { font-variant-numeric: tabular-nums; }
-.written { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.55; color: var(--text); }
+.written { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 13px; line-height: 1.55; color: var(--text); }
 .written .prompt-part { color: var(--muted); }
 .do .field { flex-direction: row; }
 .do .field.stacked { flex-direction: column; margin-top: 12px; }
@@ -346,7 +351,7 @@ mark {
   border-radius: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -361,7 +366,7 @@ mark {
   border: 1px dashed var(--muted);
   border-radius: 0;
   font-size: 11px;
-  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: var(--sans);
   color: var(--text);
 }
 
