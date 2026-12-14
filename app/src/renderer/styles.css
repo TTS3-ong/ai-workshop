@@ -205,7 +205,17 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 
 .main-col { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
 .topbar { display: flex; justify-content: flex-end; padding: 10px 20px 0; }
-.stage { flex: 1; padding: 4px 32px 40px; overflow: auto; }
+.stage { flex: 1; padding: 4px 32px 0; overflow: auto; display: flex; flex-direction: column; }
+.stage > * { flex-shrink: 0; }
+.stage > .step-enter { flex: 1 0 auto; display: flex; flex-direction: column; }
+section.step { flex: 1 0 auto; display: flex; flex-direction: column; padding-bottom: 40px; }
+section.step:has(.next-bar) { padding-bottom: 0; }
+/* The way on, always in the same place: the bottom of the window. */
+.next-bar {
+  position: sticky; bottom: 0; margin-top: auto; padding: 14px 0 18px;
+  display: flex; justify-content: flex-end; align-items: center; gap: 14px;
+  background: var(--ink); border-top: 1px solid var(--line);
+}
 
 /* The menu at the top right: everything that is not part of building a model. */
 .app-menu { position: relative; }

@@ -34,3 +34,25 @@ test('the workshop shows the guided path and locks steps until they are ready', 
   await expect(w.getByRole('button', { name: 'Restart engine' })).toBeVisible();
   await app.close();
 });
+
+test('a step shows only what to do; the explanation opens on request and Next stays at the bottom', async () => {
+  const { app, launcher: w } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
+  await workshopShown(w);
+  const step = w.getByRole('region', { name: 'Data' });
+  await expect(step.getByRole('complementary', { name: 'Learn' })).toHaveCount(0);
+  const toggle = step.getByRole('button', { name: "What's happening here?" });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(step.getByRole('complementary', { name: 'Learn' })).toBeVisible();
+  await step.getByRole('button', { name: 'Hide the explanation' }).click();
+  await expect(step.getByRole('complementary', { name: 'Learn' })).toHaveCount(0);
+
+  // The Next button sits in the bar at the bottom of the window, wherever the step's content ends.
+  const next = w.getByRole('button', { name: 'Next: Tokenizer' });
+  const bar = w.locator('.next-bar');
+  await expect(bar.getByRole('button', { name: 'Next: Tokenizer' })).toBeVisible();
+  const box = await next.boundingBox();
+  const height = await w.evaluate(() => window.innerHeight);
+  expect(box!.y + box!.height).toBeGreaterThan(height - 60);
+  await app.close();
+});

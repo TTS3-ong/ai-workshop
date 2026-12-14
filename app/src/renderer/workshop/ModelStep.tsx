@@ -148,8 +148,21 @@ export function ModelStep() {
     </>
   );
 
+  const next = (
+    <>
+      {chosen && (
+        <span>
+          Chosen: {chosen.kind === 'preset' ? chosen.name : 'Custom size'} ({formatParams(chosen.params)} parameters)
+        </span>
+      )}
+      <button className="primary" disabled={!chosen} onClick={() => goTo('training')}>
+        Next: Training
+      </button>
+    </>
+  );
+
   return (
-    <StepFrame title="Model" learn={learn}>
+    <StepFrame title="Model" learn={learn} next={next}>
       {error && <p className="error-text">{error}</p>}
       <div className="sizes">
         {(presets ?? []).map((p) => {
@@ -182,16 +195,6 @@ export function ModelStep() {
         })}
       </div>
       <CustomSize vocab={vocab} onUse={use} />
-      {chosen && (
-        <div className="row-actions">
-          <span>
-            Chosen: {chosen.kind === 'preset' ? chosen.name : 'Custom size'} ({formatParams(chosen.params)} parameters)
-          </span>
-          <button className="primary" onClick={() => goTo('training')}>
-            Next: Training
-          </button>
-        </div>
-      )}
     </StepFrame>
   );
 }

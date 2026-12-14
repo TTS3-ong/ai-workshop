@@ -77,8 +77,21 @@ export function TokenizerStep() {
     };
   }, [draft.data, draft.clean, kind, vocab, text]);
 
+  const next = (
+    <button
+      className="primary"
+      disabled={!result || !!error || busy}
+      onClick={() => {
+        setDraft(withTokenizer(draft, { kind, vocabSize: kind === 'bpe' ? vocab : null, actualVocab: result!.vocab_size }));
+        goTo('model');
+      }}
+    >
+      Next: Model
+    </button>
+  );
+
   return (
-    <StepFrame title="Tokenizer" learn={learn}>
+    <StepFrame title="Tokenizer" learn={learn} next={next}>
       <div className="card">
         <h3>How should the text be cut into tokens?</h3>
         <div className="checks" role="radiogroup" aria-label="Tokenizer">
@@ -135,19 +148,6 @@ export function TokenizerStep() {
         ) : (
           <p className="muted small">{kind === 'bpe' ? 'Learning word pieces from your data…' : 'Cutting the text into tokens…'}</p>
         )}
-      </div>
-
-      <div className="row-actions">
-        <button
-          className="primary"
-          disabled={!result || !!error || busy}
-          onClick={() => {
-            setDraft(withTokenizer(draft, { kind, vocabSize: kind === 'bpe' ? vocab : null, actualVocab: result!.vocab_size }));
-            goTo('model');
-          }}
-        >
-          Next: Model
-        </button>
       </div>
     </StepFrame>
   );
