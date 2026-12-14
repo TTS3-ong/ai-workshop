@@ -1,7 +1,7 @@
 import type { PresetSummary } from '../../shared/types';
 import { formatParams } from '../format';
 
-/** The five model sizes as a staircase, filled up to what this computer can train. */
+/** The model sizes as a staircase, filled up to what this computer can train. */
 export function SizeLadder({ presets }: { presets: PresetSummary[] }) {
   return (
     <ol className="ladder" aria-label="Model sizes">

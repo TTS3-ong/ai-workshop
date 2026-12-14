@@ -42,7 +42,7 @@ def test_health_hardware_presets(client):
     assert client.get("/health").json()["status"] == "ok"
     assert client.get("/hardware").json()["device"] in ("cuda", "mps", "cpu")
     presets = client.get("/presets?vocab_size=65").json()
-    assert [p["key"] for p in presets] == ["tiny", "small", "medium", "large", "xl"]
+    assert [p["key"] for p in presets] == ["tiny", "small", "medium", "large", "xl", "gigantic"]
     assert presets[0]["fit"]["status"] in ("fits", "tight", "too_big") and presets[0]["params"] > 0
 
 
