@@ -80,6 +80,7 @@ export function TokenizerStep() {
   const next = (
     <button
       className="primary"
+      data-tour="next"
       disabled={!result || !!error || busy}
       onClick={() => {
         setDraft(withTokenizer(draft, { kind, vocabSize: kind === 'bpe' ? vocab : null, actualVocab: result!.vocab_size }));

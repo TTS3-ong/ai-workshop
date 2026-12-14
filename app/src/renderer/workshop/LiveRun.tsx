@@ -227,7 +227,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
           </div>
         )}
       </div>
-      <LossChart series={series} />
+      <LossChart series={series} tour="loss" />
       <div className="card">
         <h3>Watch it learn</h3>
         {live.samples.length === 0 ? (

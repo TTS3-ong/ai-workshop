@@ -188,7 +188,7 @@ export function GenerateStep() {
             </div>
             {!topKOk && <p className="error-text small">k must be a whole number from 1 to 200.</p>}
             <div className="actions">
-              <button className="primary" disabled={!ok} onClick={() => void write()}>
+              <button className="primary" data-tour="write" disabled={!ok} onClick={() => void write()}>
                 {busy ? 'Writing…' : 'Write'}
               </button>
             </div>

@@ -47,6 +47,7 @@ const api: AiwApi = {
   cancelModelDownload: (key) => invoke('cancelModelDownload', key),
   onModelEvent: (cb) => listen<DatasetEvent>('aiw:model-event', cb),
   quitApp: () => invoke('quitApp'),
+  markTutorialSeen: () => invoke('markTutorialSeen'),
   getUpdateState: () => invoke('getUpdateState'),
   checkForUpdates: () => invoke('checkForUpdates'),
   downloadUpdate: () => invoke('downloadUpdate'),

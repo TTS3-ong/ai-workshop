@@ -10,6 +10,8 @@ export interface Settings {
   gpuMemoryPercent: number;
   /** CPU threads for training; null = let PyTorch decide. */
   cpuThreads: number | null;
+  /** The beginner tutorial has been shown once, so it doesn't open by itself again. */
+  tutorialSeen: boolean;
 }
 
 export type ValidationResult = { ok: true } | { ok: false; field: keyof Settings; message: string };
@@ -153,6 +155,8 @@ export interface AiwApi {
   onModelEvent(cb: (e: DatasetEvent) => void): () => void;
   /** Close everything: the window and the engine (training progress is saved first). */
   quitApp(): Promise<void>;
+  /** Remember that the beginner tutorial was shown. */
+  markTutorialSeen(): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   /** A check the user started: unlike the automatic one, it reports failures. */
   checkForUpdates(): Promise<UpdateState>;

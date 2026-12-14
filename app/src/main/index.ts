@@ -109,7 +109,7 @@ function registerIpc(h: Handlers, u: Updates) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
     'chooseDataDir', 'engineRequest', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
-    'downloadOpenModel', 'cancelModelDownload', 'chooseSharePath',
+    'downloadOpenModel', 'cancelModelDownload', 'chooseSharePath', 'markTutorialSeen',
   ] as const;
   for (const name of simple) {
     ipcMain.handle(`aiw:${name}`, (_e, ...args: unknown[]) => (h[name] as (...a: unknown[]) => unknown)(...args));

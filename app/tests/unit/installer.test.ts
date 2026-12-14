@@ -16,7 +16,7 @@ type Call = { cmd: string; args: string[]; opts: RunOptions };
 
 function setup(choice: TorchChoice = CPU, outcomes: Partial<Record<string, { code: number; output: string }>> = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'aiw-inst-'));
-  const paths = appPaths({ dataDir, gpuMemoryPercent: 90, cpuThreads: null }, { resourcesPath: '/res', isPackaged: false, repoRoot: '/repo', platform: 'linux' });
+  const paths = appPaths({ dataDir, gpuMemoryPercent: 90, cpuThreads: null, tutorialSeen: false }, { resourcesPath: '/res', isPackaged: false, repoRoot: '/repo', platform: 'linux' });
   const calls: Call[] = [];
   const stepOf = (cmd: string, args: string[]) =>
     cmd === paths.venvPython ? 'verify'

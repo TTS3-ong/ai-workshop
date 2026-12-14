@@ -199,7 +199,9 @@ export function createHandlers(deps: HandlerDeps) {
 
     getSettings: async (): Promise<Settings> => ({ ...settings }),
 
-    async saveSettings(next: Settings): Promise<ValidationResult> {
+    async saveSettings(sheet: Settings): Promise<ValidationResult> {
+      // The tutorial mark is not on the settings sheet: keep the one stored.
+      const next = { ...sheet, tutorialSeen: settings.tutorialSeen };
       const v = validateSettings(next);
       if (!v.ok) return v;
       const changed =
@@ -218,6 +220,12 @@ export function createHandlers(deps: HandlerDeps) {
         await pushState();
       }
       return { ok: true };
+    },
+
+    async markTutorialSeen(): Promise<void> {
+      settings = { ...settings, tutorialSeen: true };
+      mkdirSync(dirname(deps.settingsFile), { recursive: true });
+      saveSettings(deps.settingsFile, settings);
     },
 
     chooseDataDir: () => deps.chooseFolder(),

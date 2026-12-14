@@ -18,6 +18,8 @@ import { UpdateBanner, UpdateResult, useUpdates } from '../launcher/UpdatePanel'
 import type { LauncherModel } from '../launcher/useLauncher';
 import { AppMenu } from './AppMenu';
 import { ComputerPanel } from './ComputerPanel';
+import { Tour } from './Tour';
+import { tourStage } from './tour';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -60,6 +62,7 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
   const [draft, setDraft] = useState<Draft>(initialDraft);
   const [panel, setPanel] = useState<'computer' | 'settings' | null>(null);
   const updates = useUpdates();
+  const [touring, setTouring] = useState(false);
   const [current, setCurrent] = useState<StepKey>('data');
   const [device, setDevice] = useState<string | null>(null);
   const [hasTrainedRun, setHasTrainedRun] = useState(false);
@@ -89,7 +92,17 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
     });
   }, []);
 
+  // The beginner tutorial opens by itself once, the first time the Workshop is shown.
+  useEffect(() => {
+    void window.aiw.getSettings().then((s) => {
+      if (s.tutorialSeen) return;
+      setTouring(true);
+      void window.aiw.markTutorialSeen();
+    });
+  }, []);
+
   const status = stepStatus(draft, hasTrainedRun);
+  const stage = touring ? tourStage(draft, current) : null;
   const goTo = (step: StepKey) => setCurrent(step);
   const runsChanged = useCallback(() => setRunsVersion((v) => v + 1), []);
 
@@ -138,6 +151,13 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
                   { label: 'Your computer', onSelect: () => setPanel('computer') },
                   { label: 'Settings', onSelect: () => setPanel('settings') },
                   { label: 'Check for updates', onSelect: () => void updates.check() },
+                  {
+                    label: 'Start the tutorial',
+                    onSelect: () => {
+                      setTouring(true);
+                      setCurrent('data');
+                    },
+                  },
                   { label: 'Quit AI Workshop', onSelect: () => void window.aiw.quitApp() },
                 ]}
               />
@@ -152,6 +172,7 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
             </main>
           </div>
         </div>
+        {stage && <Tour key={stage.index} index={stage.index} target={stage.target} onSkip={() => setTouring(false)} onFinish={() => setTouring(false)} />}
         {panel === 'computer' && <ComputerPanel launcher={launcher} onClose={() => setPanel(null)} />}
         {panel === 'settings' && launcher.state && (
           <SettingsPanel cpuCores={launcher.state.system.cpuCores} onClose={() => setPanel(null)} />

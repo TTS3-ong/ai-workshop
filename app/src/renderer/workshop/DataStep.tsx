@@ -104,6 +104,7 @@ export function DataStep() {
   const next = (
     <button
       className="primary"
+      data-tour="next"
       disabled={!choice || !preview || !!error}
       onClick={() => {
         setDraft(withData(draft, choice, clean));
@@ -125,6 +126,7 @@ export function DataStep() {
               role="radio"
               aria-checked={choice?.source === d.source}
               className="choice"
+              data-tour={d.key === 'shakespeare' ? 'shakespeare' : undefined}
               onClick={() => setChoice({ name: named(d), source: d.source })}
             >
               <span className="choice-name">{named(d)}</span> <span className="muted small">{formatBytes(d.size_bytes)}</span>

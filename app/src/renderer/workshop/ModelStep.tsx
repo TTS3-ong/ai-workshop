@@ -155,7 +155,7 @@ export function ModelStep() {
           Chosen: {chosen.kind === 'preset' ? chosen.name : 'Custom size'} ({formatParams(chosen.params)} parameters)
         </span>
       )}
-      <button className="primary" disabled={!chosen} onClick={() => goTo('training')}>
+      <button className="primary" data-tour="next" disabled={!chosen} onClick={() => goTo('training')}>
         Next: Training
       </button>
     </>
@@ -181,6 +181,7 @@ export function ModelStep() {
               <div className="row-actions">
                 <button
                   className={picked ? 'primary' : ''}
+                  data-tour={p.key === 'tiny' ? 'use-tiny' : undefined}
                   disabled={p.fit.status === 'too_big'}
                   onClick={() =>
                     use({ kind: 'preset', key: p.key, name: p.name, params: p.params, batchSize: p.batch_size, blockSize: p.block_size, suggestedSteps: p.suggested_steps })

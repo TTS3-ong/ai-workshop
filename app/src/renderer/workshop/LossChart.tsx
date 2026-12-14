@@ -19,7 +19,7 @@ function fmt(n: number): string {
   return String(Math.round(n * 1000) / 1000);
 }
 
-export function LossChart({ series, height = 260 }: { series: ChartSeries[]; height?: number }) {
+export function LossChart({ series, height = 260, tour }: { series: ChartSeries[]; height?: number; tour?: string }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverX, setHoverX] = useState<number | null>(null);
   const { paths, xTicks, yTicks } = scaleSeries(series, WIDTH, height, PAD);
@@ -67,7 +67,7 @@ export function LossChart({ series, height = 260 }: { series: ChartSeries[]; hei
   const tipLeft = hoverX !== null && sc.x(hoverX) > WIDTH / 2;
 
   return (
-    <figure className="loss-chart">
+    <figure className="loss-chart" data-tour={tour}>
       {series.length >= 2 && (
         <ul className="legend" aria-label="Legend">
           {series.map((s) => (
