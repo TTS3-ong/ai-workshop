@@ -220,8 +220,10 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 .error-text { color: var(--error); margin: 0; }
 .close-apps { margin: 12px 0 0; }
 .row-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.run-buttons { white-space: nowrap; }
-.run-buttons button + button { margin-left: 6px; }
+/* The buttons wrap onto more lines, so the pinned last column never covers the run names. */
+.runs-table td.run-buttons { white-space: normal; min-width: 200px; max-width: 240px; }
+.run-buttons button { margin: 2px 6px 2px 0; white-space: nowrap; }
+.run-buttons button.danger { color: var(--error); border-color: var(--error); }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

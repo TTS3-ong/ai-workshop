@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { SharePathKind } from '../../shared/types';
 import { formatParams } from '../format';
-import { useDraft, useGoTo } from './context';
+import { useDraft, useGoTo, useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
 import { aiwFileName, importedMessage } from './share';
 import { StepFrame } from './StepFrame';
@@ -189,6 +189,9 @@ export function RunsView() {
 
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [sharing, setSharing] = useState(false);
+  /** The run whose Delete button was pressed and now waits for "Delete for good". */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const runsChanged = useRunsChanged();
 
   async function loadRuns() {
     const r = await window.aiw.engineRequest<RunRow[] & { error?: string }>('GET', '/runs');
@@ -232,6 +235,22 @@ export function RunsView() {
       void loadRuns();
       return importedMessage(data as { name: string; needs_model: { key: string; name: string } | null });
     });
+
+  async function deleteRun(r: RunRow) {
+    setConfirming(null);
+    setNotice(null);
+    const res = await window.aiw.engineRequest('POST', `/runs/${r.id}/delete`);
+    if (res.status !== 200) {
+      setNotice({ text: (res.data as { error?: string } | null)?.error ?? 'The run could not be deleted. Try again.', error: true });
+      return;
+    }
+    setNotice({ text: `Deleted ${r.name}.`, error: false });
+    setChecked((c) => c.filter((x) => x !== r.id));
+    setCompared((c) => (c && c.includes(r.id) ? null : c));
+    if (draft.activeRunId === r.id) setDraft({ ...draft, activeRunId: null });
+    runsChanged();
+    void loadRuns();
+  }
 
   useEffect(() => {
     void loadRuns();
@@ -337,6 +356,19 @@ export function RunsView() {
                             </button>
                           </>
                         )}
+                        {r.status !== 'running' &&
+                          (confirming === r.id ? (
+                            <>
+                              <button className="danger" aria-label={`Delete ${r.name} for good`} onClick={() => void deleteRun(r)}>
+                                Delete for good
+                              </button>
+                              <button onClick={() => setConfirming(null)}>Cancel</button>
+                            </>
+                          ) : (
+                            <button aria-label={`Delete ${r.name}`} onClick={() => setConfirming(r.id)}>
+                              Delete
+                            </button>
+                          ))}
                       </td>
                     </tr>
                   );

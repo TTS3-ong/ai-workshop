@@ -93,3 +93,24 @@ test('a chat fine-tune shows its type and its conversation set', async () => {
   await expect(typeRow).toContainText('Chat fine-tune of Base model');
   await close();
 });
+
+test('a run is deleted only after confirming', async () => {
+  const { workshop: w, close } = await openWorkshop();
+  await trainedRun(w, 'Keep me', 0.0003);
+  await trainedRun(w, 'Old run', 0.0003);
+
+  await w.getByRole('button', { name: /^Runs/ }).click();
+  const rows = w.getByRole('table', { name: 'Runs' }).getByRole('row');
+  await expect(rows.filter({ hasText: 'Old run' })).toHaveCount(1, { timeout: 10_000 });
+
+  await w.getByRole('button', { name: 'Delete Old run', exact: true }).click();
+  await w.getByRole('button', { name: 'Cancel' }).click();
+  await expect(rows.filter({ hasText: 'Old run' })).toHaveCount(1);
+
+  await w.getByRole('button', { name: 'Delete Old run', exact: true }).click();
+  await w.getByRole('button', { name: 'Delete Old run for good' }).click();
+  await expect(w.getByRole('status')).toHaveText('Deleted Old run.');
+  await expect(rows.filter({ hasText: 'Old run' })).toHaveCount(0);
+  await expect(rows.filter({ hasText: 'Keep me' })).toHaveCount(1);
+  await close();
+});

@@ -375,6 +375,7 @@ def create_app(
     # At most one model kept for text generation: run_id -> (checkpoint signature, device, model)
     model_cache: dict[str, tuple[tuple[int, int], str, GPT]] = {}
     app.state.model_cache = model_cache
+    app.state.store = store
     model_load_lock = threading.Lock()
     app.state.manager = manager
 
@@ -693,6 +694,18 @@ def create_app(
         if not run.checkpoint_path.exists():
             raise ApiError(400, "This run has no trained model yet. Train it first.")
         return run
+
+    @app.post("/runs/{run_id}/delete")
+    def delete_run(run_id: str):
+        """Delete a run with its model, curves and samples. Not while it is training."""
+        run = get_run(run_id)
+        if manager.busy() and manager.run_id == run_id and run.status != "running":
+            manager.thread.join(10)  # paused or finished, but the trainer thread is still finishing up
+        if manager.busy() and manager.run_id == run_id:
+            raise ApiError(409, "This run is training. Pause it first.")
+        model_cache.pop(run_id, None)
+        store.delete(run_id)
+        return {"deleted": run_id}
 
     @app.post("/runs/{run_id}/export")
     def export_run(run_id: str, body: PathBody):

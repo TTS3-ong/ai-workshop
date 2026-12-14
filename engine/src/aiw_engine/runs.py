@@ -14,6 +14,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -174,6 +175,18 @@ class RunStore:
         if "/" in run_id or "\\" in run_id or not (d / "run.json").is_file():
             raise KeyError(run_id)
         return Run(d)
+
+    def delete(self, run_id: str) -> None:
+        """Remove a run and all its files, retried like _replace (Windows briefly locks open files)."""
+        d = self.get(run_id).dir
+        for attempt in range(RETRIES):
+            try:
+                shutil.rmtree(d)
+                return
+            except PermissionError:
+                if attempt == RETRIES - 1:
+                    raise
+                time.sleep(RETRY_DELAY * 2**attempt)
 
     def list(self) -> list[Run]:
         runs = [Run(p.parent) for p in self.root.glob("*/run.json")]
