@@ -30,9 +30,9 @@ function secureWebPreferences(): Electron.WebPreferences {
   };
 }
 
-export function loadView(win: BrowserWindow, view: 'launcher' | 'workshop'): Promise<void> {
-  if (process.env.ELECTRON_RENDERER_URL) return win.loadURL(`${process.env.ELECTRON_RENDERER_URL}#/${view}`);
-  return win.loadFile(join(__dirname, '../renderer/index.html'), { hash: `/${view}` });
+function loadView(win: BrowserWindow): Promise<void> {
+  if (process.env.ELECTRON_RENDERER_URL) return win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  return win.loadFile(join(__dirname, '../renderer/index.html'));
 }
 
 /** End-to-end test hooks, reachable from Playwright's app.evaluate(). Only with AIW_E2E=1 in development. */
@@ -57,22 +57,21 @@ const testHooks: TestHooks | null =
     : null;
 if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
 
-let launcher: BrowserWindow | null = null;
-let workshop: BrowserWindow | null = null;
+let mainWindow: BrowserWindow | null = null;
 let handlers: Handlers | null = null;
 let quitting = false;
 let tray: Tray | null = null;
 
-/** Bring the app back from the background: the Workshop if it is open, otherwise the launcher. */
+/** Bring the app back from the background. */
 function showApp(): void {
-  const win = workshop ?? launcher;
+  const win = mainWindow;
   if (!win) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
 }
 
-/** The icon in the system tray that keeps the app reachable while its windows are closed. */
+/** The icon in the system tray that keeps the app reachable while its window is closed. */
 function createTray(): void {
   const icon = nativeImage
     .createFromPath(trayIconPath(app.isPackaged, process.resourcesPath, app.getAppPath()))
@@ -83,42 +82,21 @@ function createTray(): void {
   tray.on('click', showApp);
 }
 
-function createLauncherWindow(): BrowserWindow {
+/** The app's one window: the setup screen until the engine is ready, then the Workshop. */
+function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 560,
-    height: 720,
-    resizable: false,
-    title: APP_NAME,
-    icon: windowIcon(process.platform, app.isPackaged, process.resourcesPath, app.getAppPath()),
-    backgroundColor: '#0f1115',
-    webPreferences: secureWebPreferences(),
-  });
-  void loadView(win, 'launcher');
-  hideOnClose(win, () => quitting); // the app keeps running in the background, with its tray icon
-  win.on('closed', () => (launcher = null));
-  return win;
-}
-
-async function openWorkshopWindow(): Promise<void> {
-  if (workshop) {
-    workshop.focus();
-    return;
-  }
-  workshop = new BrowserWindow({
     width: 1280,
     height: 800,
     resizable: true,
     title: APP_NAME,
     icon: windowIcon(process.platform, app.isPackaged, process.resourcesPath, app.getAppPath()),
-    backgroundColor: '#151b26',
+    backgroundColor: '#0f1115',
     webPreferences: secureWebPreferences(),
   });
-  workshop.on('closed', () => {
-    workshop = null;
-    if (!quitting) launcher?.show();
-  });
-  launcher?.hide();
-  await loadView(workshop, 'workshop');
+  void loadView(win);
+  hideOnClose(win, () => quitting); // the app keeps running in the background, with its tray icon
+  win.on('closed', () => (mainWindow = null));
+  return win;
 }
 
 function broadcast(channel: string, payload: unknown) {
@@ -130,7 +108,7 @@ type Updates = ReturnType<typeof createUpdates>;
 function registerIpc(h: Handlers, u: Updates) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
-    'chooseDataDir', 'engineRequest', 'openWorkshop', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
+    'chooseDataDir', 'engineRequest', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
     'downloadOpenModel', 'cancelModelDownload', 'chooseSharePath',
   ] as const;
   for (const name of simple) {
@@ -150,10 +128,6 @@ function registerIpc(h: Handlers, u: Updates) {
   ipcMain.handle('aiw:installUpdate', () => u.install());
   ipcMain.handle('aiw:openDownloadPage', () => u.openDownloadPage());
   ipcMain.handle('aiw:quitApp', () => app.quit());
-  ipcMain.handle('aiw:showLauncher', () => {
-    launcher?.show();
-    launcher?.focus();
-  });
 }
 
 app.on('second-instance', showApp);
@@ -190,7 +164,6 @@ app.whenReady().then(async () => {
       const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
-    openWorkshopWindow,
     broadcast,
     fetch: net.fetch as unknown as typeof fetch, // respects the system's proxy settings
     catalog: () => DOWNLOADABLE.map((d) => ({ ...d, url: testHooks?.datasetUrls[d.key] ?? d.url })),
@@ -245,7 +218,7 @@ app.whenReady().then(async () => {
     testHooks.enginePid = () => h.enginePid();
     testHooks.shutdown = () => h.shutdown();
   }
-  launcher = createLauncherWindow();
+  mainWindow = createMainWindow();
   createTray();
   if (testHooks) testHooks.trayOpen = showApp;
   void h.startEngineIfInstalled();
@@ -253,7 +226,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged) void updates.check(false);
 });
 
-// Windows only close for good while the app quits (closing the launcher just hides it).
+// The window only closes for good while the app quits (closing it just hides it).
 app.on('window-all-closed', () => app.quit());
 
 // Stop the engine before exiting, so a training run is checkpointed and can be resumed.

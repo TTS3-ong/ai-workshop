@@ -42,7 +42,6 @@ export interface HandlerDeps {
   engineFactory: (o: EngineOptions) => EngineLike;
   installerFactory: (d: InstallerDeps) => { install(onEvent: (e: InstallEvent) => void, fromStep?: InstallStep): Promise<boolean> };
   chooseFolder: () => Promise<string | null>;
-  openWorkshopWindow: () => Promise<void>;
   broadcast: (channel: 'launcher-state' | 'install-event' | 'dataset-event' | 'model-event', payload: unknown) => void;
   fetch: typeof fetch;
   catalog: () => DownloadableDataset[];
@@ -242,8 +241,6 @@ export function createHandlers(deps: HandlerDeps) {
       subs.get(id)?.();
       subs.delete(id);
     },
-
-    openWorkshop: () => deps.openWorkshopWindow(),
 
     async downloadDataset(key: string): Promise<boolean> {
       const entry = deps.catalog().find((d) => d.key === key);

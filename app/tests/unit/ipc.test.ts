@@ -61,7 +61,6 @@ function setup(opts: {
       return { install: opts.install ?? (async () => true) };
     },
     chooseFolder: async () => '/chosen',
-    openWorkshopWindow: async () => {},
     broadcast: (channel, payload) => broadcasts.push([channel, payload]),
     fetch,
     catalog: () => opts.catalog ?? [],
@@ -274,7 +273,7 @@ describe('IPC handlers', () => {
       run: noGpu, platform: 'linux', arch: 'x64', env: { enginePython: '/dev/python' },
       engineFactory: (o) => { const e = new FakeEngine(o); engines.push(e); return e; },
       installerFactory: () => ({ install: async () => true }),
-      chooseFolder: async () => null, openWorkshopWindow: async () => {}, broadcast: () => {},
+      chooseFolder: async () => null, broadcast: () => {},
       fetch, catalog: () => [], chooseTextSource: async () => null, chooseSharePath: async () => null,
     });
     expect((await h.getLauncherState()).needsInstall).toBe(false);

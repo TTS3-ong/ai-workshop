@@ -21,7 +21,7 @@ export function useUpdates() {
 
 type Updates = ReturnType<typeof useUpdates>;
 
-/** The banner at the top of the launcher: a new version, its download, or what went wrong. */
+/** The banner at the top of the window: a new version, its download, or what went wrong. */
 export function UpdateBanner({ updates }: { updates: Updates }) {
   const s = updates.state;
   let content: React.ReactNode = null;
@@ -90,16 +90,20 @@ export function UpdateCheck({ updates }: { updates: Updates }) {
   );
 }
 
+/** What a check the user started found, when there is nothing to install. */
+export function UpdateResult({ updates }: { updates: Updates }) {
+  const s = updates.state;
+  if (!updates.checkedByUser) return null;
+  if (s.status === 'latest') return <p className="muted">You have the latest version ({s.current}).</p>;
+  if (s.status === 'unsupported') return <p className="muted">Updates are only available in the installed app.</p>;
+  return null;
+}
+
 export function UpdateNotes({ updates }: { updates: Updates }) {
   const s = updates.state;
   return (
     <>
-      {updates.checkedByUser && s.status === 'latest' && (
-        <p className="muted">You have the latest version ({s.current}).</p>
-      )}
-      {updates.checkedByUser && s.status === 'unsupported' && (
-        <p className="muted">Updates are only available in the installed app.</p>
-      )}
+      <UpdateResult updates={updates} />
       {s.status !== 'unsupported' && (
         <p className="muted">AI Workshop checks GitHub for a new version when it starts.</p>
       )}

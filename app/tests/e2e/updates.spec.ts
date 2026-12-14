@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication } from '@playwright/test';
 import { version as CURRENT } from '../../package.json';
-import { ENGINE_PYTHON, launchApp } from './launch';
+import { ENGINE_PYTHON, fromMenu, launchApp, workshopShown } from './launch';
 
 /** A version one minor step above the app's own. */
 const NEWER = CURRENT.replace(/^(\d+)\.(\d+)\.\d+$/, (_m, major, minor) => `${major}.${Number(minor) + 1}.0`);
@@ -39,10 +39,10 @@ async function installFakeUpdater(app: ElectronApplication, opts: { version: str
 
 test('a newer version is downloaded and installed after the engine has stopped', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  await workshopShown(launcher);
   await installFakeUpdater(app, { version: NEWER });
 
-  await launcher.getByRole('button', { name: 'Check for updates' }).click();
+  await fromMenu(launcher, 'Check for updates');
   await expect(launcher.getByText(`Version ${NEWER} is available. You have ${CURRENT}.`)).toBeVisible();
 
   await launcher.getByRole('button', { name: 'Download and install' }).click();

@@ -1,12 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { ENGINE_PYTHON, launchApp } from './launch';
+import { ENGINE_PYTHON, launchApp, workshopShown } from './launch';
 
 test('the workshop shows the guided path and locks steps until they are ready', async () => {
-  const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
-  const opened = app.waitForEvent('window');
-  await launcher.getByRole('button', { name: '▶ Start Workshop' }).click();
-  const w = await opened;
+  const { app, launcher: w } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
+  await workshopShown(w);
 
   const nav = w.getByRole('navigation', { name: 'Steps' });
   const steps = ['Data', 'Tokenizer', 'Model', 'Training', 'Generate', 'Chat fine-tuning', 'Chat'];
@@ -33,10 +30,7 @@ test('the workshop shows the guided path and locks steps until they are ready', 
 
   const pid = await app.evaluate(() => (globalThis as any).__aiwTest.enginePid());
   process.kill(pid);
-  await expect(w.getByText('The engine is not running.')).toBeVisible({ timeout: 10_000 });
-  await w.getByRole('button', { name: 'Show launcher' }).click();
-  await expect
-    .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('#/launcher'))?.isVisible()))
-    .toBe(true);
+  await expect(w.getByText('The engine stopped unexpectedly.')).toBeVisible({ timeout: 10_000 });
+  await expect(w.getByRole('button', { name: 'Restart engine' })).toBeVisible();
   await app.close();
 });

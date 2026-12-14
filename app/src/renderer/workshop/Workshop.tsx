@@ -13,6 +13,11 @@ import { TokenizerStep } from './TokenizerStep';
 import { TrainingStep } from './TrainingStep';
 import { pathMark } from './path-mark';
 import { Logo } from '../Logo';
+import { SettingsPanel } from '../launcher/SettingsPanel';
+import { UpdateBanner, UpdateResult, useUpdates } from '../launcher/UpdatePanel';
+import type { LauncherModel } from '../launcher/useLauncher';
+import { AppMenu } from './AppMenu';
+import { ComputerPanel } from './ComputerPanel';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
@@ -51,8 +56,10 @@ function stepView(key: StepKey): ReactNode {
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
 }
 
-export function Workshop() {
+export function Workshop({ launcher }: { launcher: LauncherModel }) {
   const [draft, setDraft] = useState<Draft>(initialDraft);
+  const [panel, setPanel] = useState<'computer' | 'settings' | null>(null);
+  const updates = useUpdates();
   const [current, setCurrent] = useState<StepKey>('data');
   const [device, setDevice] = useState<string | null>(null);
   const [hasTrainedRun, setHasTrainedRun] = useState(false);
@@ -97,9 +104,6 @@ export function Workshop() {
                 <Logo size={24} /> ai workshop
               </h1>
               {device && <p className="muted small">Connected to the engine ({device})</p>}
-              <button className="link small" onClick={() => void window.aiw.quitApp()}>
-                Quit AI Workshop
-              </button>
             </header>
             <ol>
               {PATH.map((p, i) => {
@@ -127,13 +131,31 @@ export function Workshop() {
               <span className="title">Runs</span> <span className="note">Saved training runs and Compare</span>
             </button>
           </nav>
-          <main className="stage">
-            <EngineBanner />
-            <div key={current} className="step-enter">
-              {stepView(current)}
+          <div className="main-col">
+            <div className="topbar">
+              <AppMenu
+                items={[
+                  { label: 'Your computer', onSelect: () => setPanel('computer') },
+                  { label: 'Settings', onSelect: () => setPanel('settings') },
+                  { label: 'Check for updates', onSelect: () => void updates.check() },
+                  { label: 'Quit AI Workshop', onSelect: () => void window.aiw.quitApp() },
+                ]}
+              />
             </div>
-          </main>
+            <main className="stage">
+              <EngineBanner launcher={launcher} />
+              <UpdateBanner updates={updates} />
+              <UpdateResult updates={updates} />
+              <div key={current} className="step-enter">
+                {stepView(current)}
+              </div>
+            </main>
+          </div>
         </div>
+        {panel === 'computer' && <ComputerPanel launcher={launcher} onClose={() => setPanel(null)} />}
+        {panel === 'settings' && launcher.state && (
+          <SettingsPanel cpuCores={launcher.state.system.cpuCores} onClose={() => setPanel(null)} />
+        )}
         </RunsChangedContext.Provider>
       </NavContext.Provider>
     </DraftContext.Provider>

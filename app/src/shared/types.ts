@@ -135,7 +135,6 @@ export interface AiwApi {
   chooseDataDir(): Promise<string | null>;
   engineRequest<T = unknown>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<EngineResponse<T>>;
   subscribeRun(runId: string, onEvent: (e: unknown) => void): () => void;
-  openWorkshop(): Promise<void>;
   onLauncherState(cb: (s: LauncherState) => void): () => void;
   onInstallEvent(cb: (e: InstallEvent) => void): () => void;
   /** The app is quitting and saving training progress. */
@@ -152,9 +151,7 @@ export interface AiwApi {
   downloadOpenModel(key: string): Promise<boolean>;
   cancelModelDownload(key: string): Promise<void>;
   onModelEvent(cb: (e: DatasetEvent) => void): () => void;
-  /** Show and focus the launcher window (e.g. to restart a stopped engine). */
-  showLauncher(): Promise<void>;
-  /** Close everything: both windows and the engine (training progress is saved first). */
+  /** Close everything: the window and the engine (training progress is saved first). */
   quitApp(): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   /** A check the user started: unlike the automatic one, it reports failures. */
