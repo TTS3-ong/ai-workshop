@@ -129,11 +129,16 @@ export function Launcher() {
           </h1>
           <p className="tagline">Learn how language models are made by building your own.</p>
         </div>
-        {state && !state.needsInstall && (
-          <button className="link" onClick={() => setSettingsOpen(true)}>
-            Settings
+        <div className="header-buttons">
+          {state && !state.needsInstall && (
+            <button className="link" onClick={() => setSettingsOpen(true)}>
+              Settings
+            </button>
+          )}
+          <button className="link" onClick={() => void window.aiw.quitApp()}>
+            Quit AI Workshop
           </button>
-        )}
+        </div>
       </header>
       <UpdateBanner updates={updates} />
       {/* The venv step recreates the environment, so the CPU build can't stay installed next to the card's build. */}

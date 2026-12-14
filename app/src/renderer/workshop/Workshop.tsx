@@ -97,6 +97,9 @@ export function Workshop() {
                 <Logo size={24} /> ai workshop
               </h1>
               {device && <p className="muted small">Connected to the engine ({device})</p>}
+              <button className="link small" onClick={() => void window.aiw.quitApp()}>
+                Quit AI Workshop
+              </button>
             </header>
             <ol>
               {PATH.map((p, i) => {

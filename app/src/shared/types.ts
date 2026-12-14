@@ -154,6 +154,8 @@ export interface AiwApi {
   onModelEvent(cb: (e: DatasetEvent) => void): () => void;
   /** Show and focus the launcher window (e.g. to restart a stopped engine). */
   showLauncher(): Promise<void>;
+  /** Close everything: both windows and the engine (training progress is saved first). */
+  quitApp(): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   /** A check the user started: unlike the automatic one, it reports failures. */
   checkForUpdates(): Promise<UpdateState>;

@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { join } from 'node:path';
 import { version as APP_VERSION } from '../../package.json';
 import { DOWNLOADABLE } from '../shared/catalog';
 import { APP_NAME } from '../shared/types';
 import { windowIcon } from './app-icon';
+import { hideOnClose, trayIconPath, trayMenu } from './background';
 import { withAiwExtension } from './share-path';
 import { EngineProcess } from './engine';
 import { Installer } from './installer';
@@ -47,10 +48,12 @@ interface TestHooks {
   shutdown: () => Promise<void>;
   /** A fake electron-updater; development builds have no updates without it. */
   updater: UpdaterLike | null;
+  /** Does what clicking the tray icon does. */
+  trayOpen: () => void;
 }
 const testHooks: TestHooks | null =
   process.env.AIW_E2E === '1' && !app.isPackaged
-    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {}, updater: null }
+    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {}, updater: null, trayOpen: () => {} }
     : null;
 if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
 
@@ -58,6 +61,27 @@ let launcher: BrowserWindow | null = null;
 let workshop: BrowserWindow | null = null;
 let handlers: Handlers | null = null;
 let quitting = false;
+let tray: Tray | null = null;
+
+/** Bring the app back from the background: the Workshop if it is open, otherwise the launcher. */
+function showApp(): void {
+  const win = workshop ?? launcher;
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/** The icon in the system tray that keeps the app reachable while its windows are closed. */
+function createTray(): void {
+  const icon = nativeImage
+    .createFromPath(trayIconPath(app.isPackaged, process.resourcesPath, app.getAppPath()))
+    .resize({ width: process.platform === 'darwin' ? 16 : 32 });
+  tray = new Tray(icon);
+  tray.setToolTip(APP_NAME);
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu({ open: showApp, quit: () => app.quit() })));
+  tray.on('click', showApp);
+}
 
 function createLauncherWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -70,6 +94,7 @@ function createLauncherWindow(): BrowserWindow {
     webPreferences: secureWebPreferences(),
   });
   void loadView(win, 'launcher');
+  hideOnClose(win, () => quitting); // the app keeps running in the background, with its tray icon
   win.on('closed', () => (launcher = null));
   return win;
 }
@@ -124,19 +149,15 @@ function registerIpc(h: Handlers, u: Updates) {
   ipcMain.handle('aiw:downloadUpdate', () => u.download());
   ipcMain.handle('aiw:installUpdate', () => u.install());
   ipcMain.handle('aiw:openDownloadPage', () => u.openDownloadPage());
+  ipcMain.handle('aiw:quitApp', () => app.quit());
   ipcMain.handle('aiw:showLauncher', () => {
     launcher?.show();
     launcher?.focus();
   });
 }
 
-app.on('second-instance', () => {
-  const win = workshop ?? launcher;
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-});
+app.on('second-instance', showApp);
+app.on('activate', showApp); // macOS: clicking the app in the Dock
 
 app.whenReady().then(async () => {
   if (!isPrimary) return;
@@ -225,12 +246,14 @@ app.whenReady().then(async () => {
     testHooks.shutdown = () => h.shutdown();
   }
   launcher = createLauncherWindow();
+  createTray();
+  if (testHooks) testHooks.trayOpen = showApp;
   void h.startEngineIfInstalled();
   // The only automatic network call: it shows a banner when a new version is out, nothing more.
   if (app.isPackaged) void updates.check(false);
 });
 
-// Closing the last window quits, on macOS too: a launcher with no window has no use.
+// Windows only close for good while the app quits (closing the launcher just hides it).
 app.on('window-all-closed', () => app.quit());
 
 // Stop the engine before exiting, so a training run is checkpointed and can be resumed.

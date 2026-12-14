@@ -72,6 +72,7 @@ h1, h2, h3, button, nav, label, dt, th, code, pre, .params, .num, .loss-chart te
   min-height: 100vh;
 }
 .launcher header { display: flex; justify-content: space-between; align-items: flex-start; }
+.launcher .header-buttons { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; white-space: nowrap; }
 .tagline { margin: 2px 0 0; color: var(--muted); }
 .status { color: var(--muted); margin-top: 40px; }
 
