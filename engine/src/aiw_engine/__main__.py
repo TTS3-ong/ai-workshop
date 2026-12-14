@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import sys
 from pathlib import Path
 
 import torch
@@ -60,9 +59,7 @@ def build_server(argv: list[str]) -> uvicorn.Server:
 
     if args.cpu_threads is not None:
         torch.set_num_threads(args.cpu_threads)
-    # ROCm on Windows hangs at the first training step with the limit set (seen on an RX 9070).
-    amd_windows = torch.version.hip is not None and sys.platform == "win32"
-    if fraction < 1.0 and not amd_windows:
+    if fraction < 1.0:
         with contextlib.suppress(Exception):
             if torch.cuda.is_available():
                 torch.cuda.set_per_process_memory_fraction(fraction)

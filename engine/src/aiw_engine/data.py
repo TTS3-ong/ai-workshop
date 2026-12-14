@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -119,6 +120,8 @@ def get_batch(
     starts = np.random.randint(0, len(ids) - block_size - 1, size=batch_size)
     x = torch.from_numpy(np.stack([ids[s : s + block_size] for s in starts]).astype(np.int64))
     y = torch.from_numpy(np.stack([ids[s + 1 : s + 1 + block_size] for s in starts]).astype(np.int64))
-    if device == "cuda":
+    # Pinned copies made training hang at random on ROCm on Windows (seen on an RX 9070).
+    amd_windows = torch.version.hip is not None and sys.platform == "win32"
+    if device == "cuda" and not amd_windows:
         return x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(device, non_blocking=True)
     return x.to(device), y.to(device)

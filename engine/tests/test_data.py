@@ -77,3 +77,32 @@ def test_list_datasets_includes_downloads_not_parts(tmp_path):
     assert downloaded == [
         {"key": "a", "name": "a", "source": str(tmp_path / "datasets" / "a.txt"), "size_bytes": 5, "builtin": False}
     ]
+
+
+def _fake_gpu(monkeypatch, hip, platform):
+    """get_batch on a pretend 'cuda' device: records whether the copy was pinned."""
+    pinned = []
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr("aiw_engine.data.sys.platform", platform)
+    monkeypatch.setattr(torch.Tensor, "pin_memory", lambda self: (pinned.append(True), self)[1])
+    real_to = torch.Tensor.to
+    monkeypatch.setattr(torch.Tensor, "to", lambda self, device, **kw: real_to(self, "cpu"))
+    return pinned
+
+
+def test_pinned_copies_on_nvidia(monkeypatch):
+    import numpy as np
+
+    pinned = _fake_gpu(monkeypatch, None, "win32")
+    get_batch(np.arange(1000), 16, 2, "cuda")
+    assert pinned == [True, True]
+
+
+def test_plain_copies_on_amd_windows(monkeypatch):
+    # Pinned copies made training hang on an RX 9070 (ROCm on Windows); plain copies did not.
+    import numpy as np
+
+    pinned = _fake_gpu(monkeypatch, "7.17.26434", "win32")
+    x, y = get_batch(np.arange(1000), 16, 2, "cuda")
+    assert pinned == []
+    assert torch.equal(y[:, :-1], x[:, 1:])
