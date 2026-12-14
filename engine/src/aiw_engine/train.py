@@ -342,11 +342,12 @@ def pretrain_trainer(
     train_ids: np.ndarray,
     val_ids: np.ndarray,
     device: str,
+    model: GPT | None = None,
 ) -> Trainer:
-    """A Trainer for pretraining a fresh GPT on one long text."""
+    """A Trainer for pretraining a GPT on one long text: a fresh one, or `model` (e.g. grown from a smaller one)."""
     torch.manual_seed(train_cfg.seed)
     np.random.seed(train_cfg.seed)
     return Trainer(
-        run, train_cfg, tok, GPT(model_cfg), TokenStream(train_ids, val_ids, model_cfg.block_size), device,
+        run, train_cfg, tok, model if model is not None else GPT(model_cfg), TokenStream(train_ids, val_ids, model_cfg.block_size), device,
         ckpt_meta={"model_cfg": model_cfg.to_dict()},
     )

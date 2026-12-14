@@ -33,6 +33,7 @@ from .chat import (
     render,
     write_reply,
 )
+from .grow import grow_state, growth_problem
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig
@@ -140,6 +141,13 @@ class CreateRunBody(BaseModel):
     model: ModelSpec | None = None
     train: TrainSpec = TrainSpec()
     clean: CleanSpec = CleanSpec()
+
+
+class UpgradeBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    preset: str | None = None
+    model: ModelSpec | None = None
+    train: TrainSpec = TrainSpec()
 
 
 class GenerateBody(BaseModel):
@@ -573,6 +581,11 @@ def create_app(
             params = None
         kind = s["settings"].get("kind", "pretrain")
         out = {**s, "kind": kind, "size_name": preset.name if preset else None, "params": params}
+        # Projects: a model trained on text is version 1 of its own project, unless it grew out of another one.
+        pretrain = kind == "pretrain"
+        out["project"] = s["settings"].get("project", run.id) if pretrain else None
+        out["version"] = s["settings"].get("version", 1) if pretrain else None
+        out["grown_from"] = s["settings"].get("grown_from")
         if kind == "open":
             m = OPEN_MODELS.get(s["settings"].get("open_model") or "")
             out["size_name"], out["params"] = (m.name, m.params) if m else (None, None)
@@ -624,6 +637,12 @@ def create_app(
             cfg = ModelConfig.from_dict(s["model"])
             text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
             train_ids, val_ids = prepare(text, tok, cfg.block_size)
+            parent = None
+            if s.get("grown_from") and not run.checkpoint_path.exists():
+                try:
+                    parent = store.get(s["grown_from"])
+                except KeyError:
+                    raise ApiError(400, "The model this version grows from was deleted.") from None
 
         # Checking "busy" and starting must happen as one step, or two quick
         # clicks could start two trainers.
@@ -654,7 +673,13 @@ def create_app(
                         sample_prompt=chat_prompt([], "Hello! Who are you?"), sample_stop=END,
                     )
                 else:
-                    trainer = pretrain_trainer(run, cfg, tc, tok, train_ids, val_ids, hw().device)
+                    model = None
+                    if parent is not None:  # an upgrade starts grown from the old version; a resume loads its own
+                        torch.manual_seed(tc.seed)
+                        model = GPT(cfg)
+                        old = ModelConfig.from_dict(parent.settings["model"])
+                        model.load_state_dict(grow_state(parent.load_checkpoint()["model"], old, cfg, tc.seed))
+                    trainer = pretrain_trainer(run, cfg, tc, tok, train_ids, val_ids, hw().device, model)
             except Exception as exc:
                 if _is_oom(exc):
                     _free_gpu_cache()
@@ -866,6 +891,77 @@ def create_app(
         ]
         return {"conversations": len(convs), "examples": shown, "dropped_chars": examples.dropped_chars,
                 "tokens": examples.tokens}
+
+    def upgradable(run: Run) -> ModelConfig:
+        if run.settings.get("kind", "pretrain") != "pretrain":
+            raise ApiError(400, "Only models trained on text can be upgraded.")
+        trained(run)
+        return ModelConfig.from_dict(run.settings["model"])
+
+    @app.get("/runs/{run_id}/upgrades")
+    def upgrade_choices(run_id: str):
+        old = upgradable(get_run(run_id))
+        out = []
+        for key, p in PRESETS.items():
+            cfg = p.model_config(old.vocab_size)
+            out.append({
+                "key": key,
+                "name": p.name,
+                "params": count_params(cfg),
+                "batch_size": p.batch_size,
+                "fit": assess(cfg, hw(), p.batch_size, memory_fraction).to_dict(),
+                "suggested_steps": suggested_steps(cfg, p.batch_size),
+                "problem": growth_problem(old, cfg),
+            })
+        return out
+
+    @app.post("/runs/{run_id}/upgrade")
+    def upgrade_run(run_id: str, body: UpgradeBody):
+        parent = get_run(run_id)
+        old = upgradable(parent)
+        ps = parent.settings
+        preset = None
+        if body.preset is not None:
+            if body.preset not in PRESETS:
+                raise ApiError(400, f"Unknown model size '{body.preset}'.")
+            preset = PRESETS[body.preset]
+            cfg = preset.model_config(old.vocab_size)
+        elif body.model is not None:
+            cfg = ModelConfig(vocab_size=old.vocab_size, **body.model.model_dump())
+        else:
+            raise ApiError(400, "Choose a model size (preset) or give custom model settings.")
+        problem = growth_problem(old, cfg)
+        if problem:
+            raise ApiError(400, problem)
+
+        train = body.train.model_dump(exclude_none=True)
+        train.setdefault("batch_size", preset.batch_size if preset else 16)
+        train.setdefault("max_steps", suggested_steps(cfg, train["batch_size"]))
+        tc = TrainConfig.from_dict(train)
+        fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
+        if fit.status == "too_big":
+            raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
+
+        project = ps.get("project", parent.id)
+        versions = [listed(r)["version"] for r in store.list() if listed(r)["project"] == project]
+        run = store.create(
+            body.name,
+            {
+                "kind": "pretrain",
+                "source": ps["source"],
+                "preset": body.preset,
+                "tokenizer": ps["tokenizer"],
+                "model": cfg.to_dict(),
+                "train": tc.to_dict(),
+                "fit": fit.to_dict(),
+                "clean": ps.get("clean", {}),
+                "project": project,
+                "version": max(versions, default=1) + 1,
+                "grown_from": parent.id,
+            },
+        )
+        shutil.copyfile(parent.dir / "tokenizer.json", run.dir / "tokenizer.json")
+        return listed(run)
 
     @app.post("/runs/{run_id}/finetune")
     def finetune(run_id: str, body: FinetuneBody):
