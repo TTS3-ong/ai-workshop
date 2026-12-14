@@ -93,3 +93,12 @@ def test_an_upgrade_whose_old_model_was_deleted_cannot_start(client):
     client.post(f"/runs/{rid}/delete")
     r = client.post(f"/runs/{new['id']}/start")
     assert r.status_code == 400 and r.json()["error"] == "The model this version grows from was deleted."
+
+
+def test_the_list_shows_each_runs_last_validation_loss(client):
+    rid = trained(client)
+    metrics = client.get(f"/runs/{rid}").json()["metrics"]
+    assert row(client, rid)["val_loss"] == metrics[-1]["val_loss"]
+    body = {"name": "t", "source": "shakespeare", "tokenizer": {"kind": "char"}, "preset": "tiny"}
+    fresh = client.post("/runs", json=body).json()["id"]
+    assert row(client, fresh)["val_loss"] is None

@@ -586,6 +586,8 @@ def create_app(
         out["project"] = s["settings"].get("project", run.id) if pretrain else None
         out["version"] = s["settings"].get("version", 1) if pretrain else None
         out["grown_from"] = s["settings"].get("grown_from")
+        losses = [m["val_loss"] for m in run.metrics() if m.get("val_loss") is not None]
+        out["val_loss"] = losses[-1] if losses else None
         if kind == "open":
             m = OPEN_MODELS.get(s["settings"].get("open_model") or "")
             out["size_name"], out["params"] = (m.name, m.params) if m else (None, None)
@@ -598,7 +600,7 @@ def create_app(
 
     @app.get("/runs")
     def list_runs():
-        return [listed(r) for r in store.list()]
+        return json_safe([listed(r) for r in store.list()])  # a diverged run's loss can be NaN
 
     @app.get("/runs/{run_id}")
     def run_detail(run_id: str):
