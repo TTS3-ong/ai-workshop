@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
-import { ENGINE_PYTHON, launchApp } from './launch';
+import { ENGINE_PYTHON, launchApp, workshopShown } from './launch';
 
 function portRefuses(port: number): Promise<boolean> {
   return new Promise((done) => {
@@ -13,30 +13,18 @@ function portRefuses(port: number): Promise<boolean> {
   });
 }
 
-test('Start Workshop opens the workshop window; closing it brings the launcher back', async () => {
+test('the app has one window, which shows the Workshop once the engine is ready', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
-
-  const opened = app.waitForEvent('window');
-  await launcher.getByRole('button', { name: '▶ Start Workshop' }).click();
-  const workshop = await opened;
-  await expect(workshop.getByRole('heading', { name: 'Workshop' })).toBeVisible();
-  await expect(workshop.getByText('Connected to the engine (cpu)')).toBeVisible({ timeout: 30_000 });
-
-  const visible = () =>
-    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ url: w.webContents.getURL(), shown: w.isVisible() })));
-  expect((await visible()).find((w) => w.url.includes('#/launcher'))?.shown).toBe(false);
-
-  await workshop.close();
-  await expect.poll(async () => (await visible()).find((w) => w.url.includes('#/launcher'))?.shown).toBe(true);
-
+  await workshopShown(launcher);
+  await expect(launcher.getByRole('heading', { name: 'Data' })).toBeVisible();
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
   await app.evaluate(async () => (globalThis as any).__aiwTest.shutdown());
   await app.close();
 });
 
 test('quitting stops the engine and keeps training progress', async () => {
   const { app, launcher, userData } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  await workshopShown(launcher);
 
   const run = await launcher.evaluate(async () => {
     const aiw = (window as any).aiw;

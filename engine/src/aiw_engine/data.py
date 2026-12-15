@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from .arithmetic import ARITHMETIC_DATASETS, ARITHMETIC_NAMES, dataset_text
 from .tokenizers import Tokenizer
 
 ASSETS = Path(__file__).parent / "assets"
@@ -38,6 +39,8 @@ def load_text(source: str) -> str:
     """Load a built-in dataset by key, a .txt file, or a folder of .txt files."""
     if source in BUILTIN_DATASETS:
         return _read_txt(BUILTIN_DATASETS[source])
+    if source in ARITHMETIC_DATASETS:
+        return dataset_text(ARITHMETIC_DATASETS[source])
 
     path = Path(source).expanduser()
     if not path.exists():
@@ -61,6 +64,10 @@ def list_datasets(data_dir: Path) -> list[dict]:
     items = [
         {"key": k, "name": DATASET_NAMES.get(k, k), "source": k, "size_bytes": p.stat().st_size, "builtin": True}
         for k, p in BUILTIN_DATASETS.items()
+    ]
+    items += [
+        {"key": k, "name": ARITHMETIC_NAMES[k], "source": k, "size_bytes": len(dataset_text(steps).encode()), "builtin": True}
+        for k, steps in ARITHMETIC_DATASETS.items()
     ]
     folder = Path(data_dir) / "datasets"
     if folder.is_dir():

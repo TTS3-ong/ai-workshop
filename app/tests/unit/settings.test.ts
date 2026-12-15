@@ -9,7 +9,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'aiw-settings-'));
 
 describe('settings', () => {
   test('defaults', () => {
-    expect(defaultSettings('/u')).toEqual({ dataDir: join('/u', 'data'), gpuMemoryPercent: 90, cpuThreads: null });
+    expect(defaultSettings('/u')).toEqual({ dataDir: join('/u', 'data'), gpuMemoryPercent: 90, cpuThreads: null, tutorialSeen: false });
   });
 
   test('missing file gives defaults', () => {
@@ -19,7 +19,7 @@ describe('settings', () => {
 
   test('save then load round-trips', () => {
     const d = tmp();
-    const s = { dataDir: join(d, 'elsewhere'), gpuMemoryPercent: 50, cpuThreads: 2 };
+    const s = { dataDir: join(d, 'elsewhere'), gpuMemoryPercent: 50, cpuThreads: 2, tutorialSeen: true };
     saveSettings(join(d, 'settings.json'), s);
     expect(loadSettings(join(d, 'settings.json'), d)).toEqual(s);
   });
@@ -32,8 +32,8 @@ describe('settings', () => {
 
   test('out-of-range fields fall back one by one', () => {
     const d = tmp();
-    writeFileSync(join(d, 'settings.json'), JSON.stringify({ dataDir: join(d, 'x'), gpuMemoryPercent: 500, cpuThreads: 'many' }));
-    expect(loadSettings(join(d, 'settings.json'), d)).toEqual({ dataDir: join(d, 'x'), gpuMemoryPercent: 90, cpuThreads: null });
+    writeFileSync(join(d, 'settings.json'), JSON.stringify({ dataDir: join(d, 'x'), gpuMemoryPercent: 500, cpuThreads: 'many', tutorialSeen: 'yes' }));
+    expect(loadSettings(join(d, 'settings.json'), d)).toEqual({ dataDir: join(d, 'x'), gpuMemoryPercent: 90, cpuThreads: null, tutorialSeen: false });
   });
 
   test('save is atomic: no temp file left behind', () => {
@@ -73,7 +73,7 @@ describe('settings', () => {
 });
 
 describe('appPaths', () => {
-  const s = { dataDir: '/data', gpuMemoryPercent: 90, cpuThreads: null };
+  const s = { dataDir: '/data', gpuMemoryPercent: 90, cpuThreads: null, tutorialSeen: false };
 
   test('linux, dev', () => {
     const p = appPaths(s, { resourcesPath: '/res', isPackaged: false, repoRoot: '/repo', platform: 'linux' });

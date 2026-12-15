@@ -35,7 +35,6 @@ const api: AiwApi = {
       if (subId !== null) void invoke('unsubscribe', subId);
     };
   },
-  openWorkshop: () => invoke('openWorkshop'),
   onLauncherState: (cb) => listen<LauncherState>('aiw:launcher-state', cb),
   onInstallEvent: (cb) => listen<InstallEvent>('aiw:install-event', cb),
   onQuitting: (cb) => listen<null>('aiw:quitting', () => cb()),
@@ -47,8 +46,8 @@ const api: AiwApi = {
   downloadOpenModel: (key) => invoke('downloadOpenModel', key),
   cancelModelDownload: (key) => invoke('cancelModelDownload', key),
   onModelEvent: (cb) => listen<DatasetEvent>('aiw:model-event', cb),
-  showLauncher: () => invoke('showLauncher'),
   quitApp: () => invoke('quitApp'),
+  markTutorialSeen: () => invoke('markTutorialSeen'),
   getUpdateState: () => invoke('getUpdateState'),
   checkForUpdates: () => invoke('checkForUpdates'),
   downloadUpdate: () => invoke('downloadUpdate'),

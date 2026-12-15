@@ -49,7 +49,7 @@ def test_step_events_have_documented_fields(setup):
     events = []
     make_trainer(setup, TrainConfig(max_steps=10, batch_size=4)).run_loop(events.append, lambda: False)
     step = next(e for e in events if e["type"] == "step")
-    assert set(step) == {"type", "step", "loss", "lr", "tokens_per_sec", "memory_bytes"}
+    assert set(step) == {"type", "step", "loss", "lr", "tokens_per_sec", "seconds_per_step", "memory_bytes"}
 
 
 def test_stop_then_resume_continues_from_checkpoint(setup):

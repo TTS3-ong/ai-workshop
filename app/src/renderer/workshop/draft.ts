@@ -1,6 +1,6 @@
 /** The choices made so far on the guided path, and which steps they open. */
 
-export type StepKey = 'data' | 'tokenizer' | 'model' | 'training' | 'generate' | 'finetune' | 'chat' | 'runs';
+export type StepKey = 'data' | 'tokenizer' | 'model' | 'training' | 'generate' | 'finetune' | 'chat' | 'practice' | 'runs';
 
 export interface CleanChoice {
   lowercase: boolean;
@@ -26,6 +26,8 @@ export interface Draft {
   activeRunId: string | null;
   /** The fine-tuning run shown in step 6 (own or open model). */
   finetuneRunId: string | null;
+  /** The reward learning run shown in step 8. */
+  practiceRunId: string | null;
 }
 
 export const initialDraft: Draft = {
@@ -35,6 +37,7 @@ export const initialDraft: Draft = {
   model: null,
   activeRunId: null,
   finetuneRunId: null,
+  practiceRunId: null,
 };
 
 type Status = { enabled: boolean; reason: string | null };
@@ -51,6 +54,7 @@ export function stepStatus(d: Draft, hasTrainedRun: boolean): Record<StepKey, St
     // Open to everyone: the open-model track needs no trained run.
     finetune: open,
     chat: hasTrainedRun ? open : closed('Train or fine-tune a model first.'),
+    practice: hasTrainedRun ? open : closed('Train a model first.'),
     runs: open,
   };
 }

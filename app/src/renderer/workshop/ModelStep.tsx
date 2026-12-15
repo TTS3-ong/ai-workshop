@@ -148,8 +148,21 @@ export function ModelStep() {
     </>
   );
 
+  const next = (
+    <>
+      {chosen && (
+        <span>
+          Chosen: {chosen.kind === 'preset' ? chosen.name : 'Custom size'} ({formatParams(chosen.params)} parameters)
+        </span>
+      )}
+      <button className="primary" data-tour="next" disabled={!chosen} onClick={() => goTo('training')}>
+        Next: Training
+      </button>
+    </>
+  );
+
   return (
-    <StepFrame title="Model" learn={learn}>
+    <StepFrame title="Model" learn={learn} next={next}>
       {error && <p className="error-text">{error}</p>}
       <div className="sizes">
         {(presets ?? []).map((p) => {
@@ -168,6 +181,7 @@ export function ModelStep() {
               <div className="row-actions">
                 <button
                   className={picked ? 'primary' : ''}
+                  data-tour={p.key === 'tiny' ? 'use-tiny' : undefined}
                   disabled={p.fit.status === 'too_big'}
                   onClick={() =>
                     use({ kind: 'preset', key: p.key, name: p.name, params: p.params, batchSize: p.batch_size, blockSize: p.block_size, suggestedSteps: p.suggested_steps })
@@ -182,16 +196,6 @@ export function ModelStep() {
         })}
       </div>
       <CustomSize vocab={vocab} onUse={use} />
-      {chosen && (
-        <div className="row-actions">
-          <span>
-            Chosen: {chosen.kind === 'preset' ? chosen.name : 'Custom size'} ({formatParams(chosen.params)} parameters)
-          </span>
-          <button className="primary" onClick={() => goTo('training')}>
-            Next: Training
-          </button>
-        </div>
-      )}
     </StepFrame>
   );
 }

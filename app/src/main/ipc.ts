@@ -42,7 +42,6 @@ export interface HandlerDeps {
   engineFactory: (o: EngineOptions) => EngineLike;
   installerFactory: (d: InstallerDeps) => { install(onEvent: (e: InstallEvent) => void, fromStep?: InstallStep): Promise<boolean> };
   chooseFolder: () => Promise<string | null>;
-  openWorkshopWindow: () => Promise<void>;
   broadcast: (channel: 'launcher-state' | 'install-event' | 'dataset-event' | 'model-event', payload: unknown) => void;
   fetch: typeof fetch;
   catalog: () => DownloadableDataset[];
@@ -200,7 +199,9 @@ export function createHandlers(deps: HandlerDeps) {
 
     getSettings: async (): Promise<Settings> => ({ ...settings }),
 
-    async saveSettings(next: Settings): Promise<ValidationResult> {
+    async saveSettings(sheet: Settings): Promise<ValidationResult> {
+      // The tutorial mark is not on the settings sheet: keep the one stored.
+      const next = { ...sheet, tutorialSeen: settings.tutorialSeen };
       const v = validateSettings(next);
       if (!v.ok) return v;
       const changed =
@@ -219,6 +220,12 @@ export function createHandlers(deps: HandlerDeps) {
         await pushState();
       }
       return { ok: true };
+    },
+
+    async markTutorialSeen(): Promise<void> {
+      settings = { ...settings, tutorialSeen: true };
+      mkdirSync(dirname(deps.settingsFile), { recursive: true });
+      saveSettings(deps.settingsFile, settings);
     },
 
     chooseDataDir: () => deps.chooseFolder(),
@@ -242,8 +249,6 @@ export function createHandlers(deps: HandlerDeps) {
       subs.get(id)?.();
       subs.delete(id);
     },
-
-    openWorkshop: () => deps.openWorkshopWindow(),
 
     async downloadDataset(key: string): Promise<boolean> {
       const entry = deps.catalog().find((d) => d.key === key);

@@ -5,6 +5,8 @@ import { useDraft, useGoTo, useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
 import { aiwFileName, importedMessage } from './share';
 import { StepFrame } from './StepFrame';
+import { ProjectCards, UpgradeDialog, type ProjectRun } from './Projects';
+import { groupProjects, type Project } from './projects';
 
 interface RunRow {
   id: string;
@@ -14,13 +16,17 @@ interface RunRow {
   has_checkpoint: boolean;
   size_name: string | null;
   params: number | null;
-  kind?: 'pretrain' | 'chat' | 'open';
+  kind?: 'pretrain' | 'chat' | 'practice' | 'open';
   parent_name?: string | null;
+  project?: string | null;
+  version?: number | null;
+  grown_from?: string | null;
+  val_loss?: number | null;
   settings: {
     source: string;
     dataset?: string;
     tokenizer: { kind: 'char' | 'bpe'; vocab_size: number };
-    model?: { block_size: number };
+    model?: { n_layer: number; n_head: number; n_embd: number; block_size: number };
     train: { max_steps: number; batch_size: number; learning_rate: number };
     clean?: { lowercase?: boolean; collapse_whitespace?: boolean; ascii_only?: boolean };
   };
@@ -44,6 +50,10 @@ const STATUS: Record<RunRow['status'], string> = {
 
 const learn = (
   <>
+    <p>
+      A <strong>project</strong> is a model you named and the bigger versions grown out of it. <strong>Upgrade</strong> copies what the newest
+      version learned into a bigger model, which then trains on the same text: it starts far ahead of a new model of that size.
+    </p>
     <p>Every training run is saved here with its settings, its loss curves and what it wrote along the way.</p>
     <p>
       Comparing runs is how you find out how far your computer can go. Change <strong>one thing at a time</strong>, such as the model size, the
@@ -61,6 +71,7 @@ function sizeOf(r: RunRow): string {
 function typeOf(r: RunRow): string {
   if (r.kind === 'open') return 'Open model, chat fine-tune';
   if (r.kind === 'chat') return `Chat fine-tune of ${r.parent_name ?? 'a deleted run'}`;
+  if (r.kind === 'practice') return `Reward learning of ${r.parent_name ?? 'a deleted run'}`;
   return 'Pretrained';
 }
 
@@ -191,6 +202,7 @@ export function RunsView() {
   const [sharing, setSharing] = useState(false);
   /** The run whose Delete button was pressed and now waits for "Delete for good". */
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [upgrading, setUpgrading] = useState<Project<ProjectRun> | null>(null);
   const runsChanged = useRunsChanged();
 
   async function loadRuns() {
@@ -284,7 +296,7 @@ export function RunsView() {
   const selected = runs ? runs.filter((r) => checked.includes(r.id)).map((r) => r.id) : [];
 
   return (
-    <StepFrame title="Runs" learn={learn}>
+    <StepFrame title="Projects" learn={learn}>
       {error && <p className="error-text">{error}</p>}
       <div className="row-actions">
         <button disabled={sharing} onClick={() => void importAiw()}>
@@ -304,6 +316,8 @@ export function RunsView() {
         <p className="muted">No runs yet. Train a model in step 4 to see it here.</p>
       ) : (
         <>
+          <ProjectCards projects={groupProjects(runs)} onUpgrade={setUpgrading} />
+          <h3 className="section-title">All runs</h3>
           <div className="card table-wrap">
             <table className="runs-table" aria-label="Runs">
               <thead>
@@ -386,6 +400,17 @@ export function RunsView() {
           </div>
           {compared && <Compare key={compared.join()} ids={compared} dataName={dataName} />}
         </>
+      )}
+      {upgrading && (
+        <UpgradeDialog
+          project={upgrading}
+          onClose={() => setUpgrading(null)}
+          onStarted={(id) => {
+            setUpgrading(null);
+            runsChanged();
+            open(id);
+          }}
+        />
       )}
     </StepFrame>
   );

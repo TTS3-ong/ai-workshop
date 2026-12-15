@@ -1,18 +1,31 @@
-import { useEffect, useState } from 'react';
-import type { EngineState } from '../../shared/types';
+import type { LauncherModel } from '../launcher/useLauncher';
 
-/** Shown while the engine is not running (crashed, restarting, stopped). */
-export function EngineBanner() {
-  const [engine, setEngine] = useState<EngineState['status'] | null>(null);
-  useEffect(() => {
-    void window.aiw.getLauncherState().then((s) => setEngine((cur) => cur ?? s.engine.status));
-    return window.aiw.onLauncherState((s) => setEngine(s.engine.status));
-  }, []);
-  if (engine === null || engine === 'ready') return null;
+/** Shown while the engine is not running (crashed, restarting, stopped, being installed). */
+export function EngineBanner({ launcher }: { launcher: LauncherModel }) {
+  const { state, install, busy, restart } = launcher;
+  if (!state) return null;
+  if (install?.phase === 'running') {
+    return (
+      <div className="engine-banner starting" role="status">
+        <span>Installing the engine: {install.label}…</span>
+      </div>
+    );
+  }
+  const status = state.engine.status;
+  if (status === 'ready') return null;
+  if (status === 'starting') {
+    return (
+      <div className="engine-banner starting" role="status">
+        <span>Starting the engine…</span>
+      </div>
+    );
+  }
   return (
     <div className="engine-banner" role="alert">
-      <span>The engine is not running.</span>
-      <button onClick={() => void window.aiw.showLauncher()}>Show launcher</button>
+      <span>{status === 'crashed' ? 'The engine stopped unexpectedly.' : 'The engine is not running.'}</span>
+      <button onClick={() => void restart()} disabled={busy}>
+        Restart engine
+      </button>
     </div>
   );
 }

@@ -59,7 +59,8 @@ test('the packaged app installs its engine with the bundled uv', async () => {
   const { app, launcher } = await launchPackaged(packagedCopy(), torchIndex);
   await launcher.getByRole('button', { name: 'Install engine' }).click({ timeout: 60_000 });
   // Stop at the first outcome, so a failed setup shows its message instead of a 20-minute timeout.
-  await expect(launcher.getByText(/^Engine: ready|^Setup failed/)).toBeVisible({ timeout: 20 * 60_000 });
-  await expect(launcher.getByText(/^Engine: ready/)).toBeVisible();
+  const steps = launcher.getByRole('navigation', { name: 'Steps' });
+  await expect(steps.or(launcher.getByText(/^Setup failed/))).toBeVisible({ timeout: 20 * 60_000 });
+  await expect(steps).toBeVisible();
   await app.close();
 });

@@ -2,7 +2,7 @@ import { expect, test, type ElectronApplication } from '@playwright/test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ENGINE_PYTHON, launchApp } from './launch';
+import { ENGINE_PYTHON, fromMenu, launchApp, workshopShown } from './launch';
 import { REQUIRED_ENGINE_VERSION } from '../../src/shared/types';
 
 async function shutdown(app: ElectronApplication) {
@@ -10,45 +10,55 @@ async function shutdown(app: ElectronApplication) {
   await app.close();
 }
 
-test('ready state shows the machine and what it can train', async () => {
+test('once the engine is ready the Workshop opens; the menu shows the machine and what it can train', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
-  await expect(launcher.getByText('You can train up to:')).toBeVisible();
-  await expect(launcher.getByText('No dedicated GPU (CPU will be used)')).toBeVisible();
-  await expect(launcher.getByRole('button', { name: '▶ Start Workshop' })).toBeEnabled();
+  await workshopShown(launcher);
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  await fromMenu(launcher, 'Your computer');
+  const panel = launcher.getByRole('dialog', { name: 'Your computer' });
+  await expect(panel.getByText('Engine: ready')).toBeVisible();
+  await expect(panel.getByText('You can train up to:')).toBeVisible();
+  await expect(panel.getByText('No dedicated GPU (CPU will be used)')).toBeVisible();
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).toBeHidden();
   await shutdown(app);
 });
 
 test('settings: saving restarts the engine; a bad folder shows an inline error', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  await workshopShown(launcher);
 
-  await launcher.getByRole('button', { name: 'Settings' }).click();
-  await launcher.getByLabel('CPU threads').selectOption('1');
-  await launcher.getByRole('button', { name: 'Save' }).click();
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  await fromMenu(launcher, 'Settings');
+  const settings = launcher.getByRole('dialog', { name: 'Settings' });
+  await settings.getByLabel('CPU threads').selectOption('1');
+  await settings.getByRole('button', { name: 'Save' }).click();
+  await fromMenu(launcher, 'Your computer');
+  await expect(launcher.getByRole('dialog', { name: 'Your computer' }).getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  await launcher.getByRole('button', { name: 'Close' }).click();
   expect(await launcher.evaluate(() => (window as any).aiw.getSettings())).toMatchObject({ cpuThreads: 1 });
 
   const dir = mkdtempSync(join(tmpdir(), 'aiw-bad-'));
   writeFileSync(join(dir, 'file'), 'x');
   const bad = join(dir, 'file', 'sub');
   await app.evaluate((_e, p) => ((globalThis as any).__aiwTest.nextChosenFolder = p), bad);
-  await launcher.getByRole('button', { name: 'Settings' }).click();
-  await launcher.getByRole('button', { name: 'Change…' }).click();
-  await launcher.getByRole('button', { name: 'Save' }).click();
-  await expect(launcher.getByText("can't write")).toBeVisible();
-  await launcher.getByRole('button', { name: 'Cancel' }).click();
+  await fromMenu(launcher, 'Settings');
+  await settings.getByRole('button', { name: 'Change…' }).click();
+  await settings.getByRole('button', { name: 'Save' }).click();
+  await expect(settings.getByText("can't write")).toBeVisible();
+  await settings.getByRole('button', { name: 'Cancel' }).click();
   await shutdown(app);
 });
 
 test('an engine crash can be recovered with Restart engine', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  await workshopShown(launcher);
   const pid = await app.evaluate(() => (globalThis as any).__aiwTest.enginePid());
   process.kill(pid);
-  await expect(launcher.getByText('The engine stopped unexpectedly.')).toBeVisible({ timeout: 10_000 });
-  await launcher.getByRole('button', { name: 'Restart engine' }).click();
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
+  const banner = launcher.getByRole('alert').filter({ hasText: 'The engine stopped unexpectedly.' });
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await banner.getByRole('button', { name: 'Restart engine' }).click();
+  await expect(banner).toBeHidden({ timeout: 60_000 });
+  await expect(launcher.getByRole('navigation', { name: 'Steps' })).toBeVisible();
   await shutdown(app);
 });
 

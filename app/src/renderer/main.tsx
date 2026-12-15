@@ -8,14 +8,23 @@ import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
 import './styles.css';
 import { Launcher } from './launcher/Launcher';
+import { engineReady } from './launcher/ready';
+import { useLauncher } from './launcher/useLauncher';
 import { Workshop } from './workshop/Workshop';
 
 function App() {
   const [quitting, setQuitting] = useState(false);
   useEffect(() => window.aiw.onQuitting(() => setQuitting(true)), []);
+  const launcher = useLauncher();
+  // Once the Workshop is shown it stays, so a restart of the engine doesn't throw away the choices made in it.
+  const [entered, setEntered] = useState(false);
+  const ready = engineReady(launcher);
+  useEffect(() => {
+    if (ready) setEntered(true);
+  }, [ready]);
   return (
     <>
-      {window.location.hash.startsWith('#/workshop') ? <Workshop /> : <Launcher />}
+      {entered ? <Workshop launcher={launcher} /> : <Launcher launcher={launcher} />}
       {quitting && (
         <div className="quitting" role="status">
           Saving your progress…

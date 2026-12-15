@@ -62,7 +62,7 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
   await close();
 });
 
-test('closing and reopening the Workshop reattaches to a running fine-tune', async () => {
+test('a Workshop that starts again reattaches to a running fine-tune', async () => {
   const started = await openWorkshop();
   const w = started.workshop;
   await trainedTiny(w, 20);
@@ -71,10 +71,8 @@ test('closing and reopening the Workshop reattaches to a running fine-tune', asy
   await w.getByRole('button', { name: 'Start fine-tuning' }).click();
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });
 
-  await w.close();
-  const reopened = started.app.waitForEvent('window');
-  await started.launcher.getByRole('button', { name: '▶ Start Workshop' }).click();
-  const w2 = await reopened;
+  await w.reload(); // the Workshop starts again from nothing
+  const w2 = w;
   await openFinetune(w2);
   await expect(w2.getByText('Training…', { exact: true })).toBeVisible({ timeout: 30_000 });
   await w2.getByRole('button', { name: 'End training' }).click();

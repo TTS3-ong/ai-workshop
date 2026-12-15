@@ -236,21 +236,9 @@ class Trainer:
                 lr = self.lr_at(self.step)
                 for group in self.optimizer.param_groups:
                     group["lr"] = lr
-                x, y = self.batches.get("train", self.cfg.batch_size, self.device)
-                with self._autocast():
-                    _, loss = self.model(x, y)
-                if not torch.isfinite(loss).item():
-                    raise Diverged()
-                self._check_stop()
-                self.optimizer.zero_grad(set_to_none=True)
-                self.scaler.scale(loss).backward()
-                self._check_stop()  # the unfinished step is dropped: weights and step count are untouched
-                self.scaler.unscale_(self.optimizer)
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
-                self.scaler.step(self.optimizer)
-                self.scaler.update()
+                fields, n_tokens = self._train_step()
                 self.step += 1
-                tokens += x.numel()
+                tokens += n_tokens
 
                 if self.step % STEP_EVENT_EVERY == 0:
                     elapsed = max(time.perf_counter() - t0, 1e-9)
@@ -258,9 +246,10 @@ class Trainer:
                         {
                             "type": "step",
                             "step": self.step,
-                            "loss": float(loss.item()),
+                            **fields,
                             "lr": lr,
                             "tokens_per_sec": tokens / elapsed,
+                            "seconds_per_step": elapsed / STEP_EVENT_EVERY,
                             "memory_bytes": self._memory_bytes(),
                         }
                     )
@@ -285,6 +274,27 @@ class Trainer:
                 self._fail(exc, emit)
         except Exception as exc:  # noqa: BLE001 - every failure must reach the user
             self._fail(exc, emit)
+
+    def _train_step(self) -> tuple[dict, int]:
+        """One step of learning. Returns what the step event reports, and the tokens it used."""
+        x, y = self.batches.get("train", self.cfg.batch_size, self.device)
+        with self._autocast():
+            _, loss = self.model(x, y)
+        self._learn(loss)
+        return {"loss": float(loss.item())}, x.numel()
+
+    def _learn(self, loss: torch.Tensor) -> None:
+        """Nudge the weights to make `loss` smaller."""
+        if not torch.isfinite(loss).item():
+            raise Diverged()
+        self._check_stop()
+        self.optimizer.zero_grad(set_to_none=True)
+        self.scaler.scale(loss).backward()
+        self._check_stop()  # the unfinished step is dropped: weights and step count are untouched
+        self.scaler.unscale_(self.optimizer)
+        torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
 
     def _catch_up(self, emit: Callable[[dict], None]) -> None:
         """Redo the loss check and sample a pause cut short at the step training resumes from."""
@@ -342,11 +352,12 @@ def pretrain_trainer(
     train_ids: np.ndarray,
     val_ids: np.ndarray,
     device: str,
+    model: GPT | None = None,
 ) -> Trainer:
-    """A Trainer for pretraining a fresh GPT on one long text."""
+    """A Trainer for pretraining a GPT on one long text: a fresh one, or `model` (e.g. grown from a smaller one)."""
     torch.manual_seed(train_cfg.seed)
     np.random.seed(train_cfg.seed)
     return Trainer(
-        run, train_cfg, tok, GPT(model_cfg), TokenStream(train_ids, val_ids, model_cfg.block_size), device,
+        run, train_cfg, tok, model if model is not None else GPT(model_cfg), TokenStream(train_ids, val_ids, model_cfg.block_size), device,
         ckpt_meta={"model_cfg": model_cfg.to_dict()},
     )

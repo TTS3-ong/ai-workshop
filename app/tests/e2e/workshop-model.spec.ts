@@ -14,7 +14,7 @@ test('sizes that do not fit cannot be chosen; Tiny opens training', async () => 
   const { workshop: w, close } = await openWorkshop();
   await toModel(w);
   const cards = w.getByRole('article');
-  await expect(cards).toHaveCount(5, { timeout: 30_000 });
+  await expect(cards).toHaveCount(6, { timeout: 30_000 });
   for (const card of await cards.all()) {
     if ((await card.textContent())?.includes('needs ~')) {
       await expect(card.getByRole('button', { name: /^Use / })).toBeDisabled();
@@ -23,6 +23,7 @@ test('sizes that do not fit cannot be chosen; Tiny opens training', async () => 
   await w.getByRole('button', { name: 'Use Tiny' }).click();
   await expect(w.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^4 Training/ })).toBeEnabled();
   await expect(w.getByText('class CausalSelfAttention', { exact: false })).toBeHidden();
+  await w.getByRole('button', { name: "What's happening here?" }).click();
   await w.getByText('The real code').click();
   await expect(w.getByText(/class CausalSelfAttention/)).toBeVisible();
   await close();

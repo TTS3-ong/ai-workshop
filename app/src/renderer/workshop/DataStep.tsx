@@ -101,8 +101,22 @@ export function DataStep() {
     void window.aiw.downloadDataset(key);
   };
 
+  const next = (
+    <button
+      className="primary"
+      data-tour="next"
+      disabled={!choice || !preview || !!error}
+      onClick={() => {
+        setDraft(withData(draft, choice, clean));
+        goTo('tokenizer');
+      }}
+    >
+      Next: Tokenizer
+    </button>
+  );
+
   return (
-    <StepFrame title="Data" learn={learn}>
+    <StepFrame title="Data" learn={learn} next={next}>
       <div className="card">
         <h3>Choose the text to learn from</h3>
         <div className="choices" role="radiogroup" aria-label="Datasets">
@@ -112,6 +126,7 @@ export function DataStep() {
               role="radio"
               aria-checked={choice?.source === d.source}
               className="choice"
+              data-tour={d.key === 'shakespeare' ? 'shakespeare' : undefined}
               onClick={() => setChoice({ name: named(d), source: d.source })}
             >
               <span className="choice-name">{named(d)}</span> <span className="muted small">{formatBytes(d.size_bytes)}</span>
@@ -193,19 +208,6 @@ export function DataStep() {
           )}
         </div>
       )}
-
-      <div className="row-actions">
-        <button
-          className="primary"
-          disabled={!choice || !preview || !!error}
-          onClick={() => {
-            setDraft(withData(draft, choice, clean));
-            goTo('tokenizer');
-          }}
-        >
-          Next: Tokenizer
-        </button>
-      </div>
     </StepFrame>
   );
 }

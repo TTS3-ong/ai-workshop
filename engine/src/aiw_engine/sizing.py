@@ -38,6 +38,7 @@ PRESETS: dict[str, Preset] = {
     "medium": Preset("Medium", 10, 10, 640, 512, 16, "Coherent short sentences, simple stories"),
     "large": Preset("Large", 16, 12, 768, 1024, 8, "GPT-2-small class; basic chatbot after fine-tuning"),
     "xl": Preset("XL", 24, 16, 1024, 1024, 4, "Best a strong home GPU can do in reasonable time"),
+    "gigantic": Preset("Gigantic", 32, 25, 1600, 1024, 2, "About a billion parameters; needs a very large GPU"),
 }
 
 

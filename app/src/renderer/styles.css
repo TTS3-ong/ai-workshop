@@ -65,6 +65,8 @@ h1, h2, h3, button, nav, label, dt, th, code, pre, .params, .num, .loss-chart te
 
 /* ---- launcher ---------------------------------------------------------- */
 .launcher {
+  max-width: 620px;
+  margin: 0 auto;
   padding: 22px 30px 18px;
   display: flex;
   flex-direction: column;
@@ -87,7 +89,8 @@ h1, h2, h3, button, nav, label, dt, th, code, pre, .params, .num, .loss-chart te
   margin: 2px 0 10px;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 8px;
   align-items: end;
 }
@@ -200,11 +203,35 @@ select { font: inherit; color: var(--text); background: var(--ink); border: 1px 
 .runs-link.current { border-color: var(--text); color: var(--text); }
 .runs-link.current .title { font-weight: 600; }
 
-.stage { padding: 24px 32px 40px; overflow: auto; max-height: 100vh; }
+.main-col { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
+.topbar { display: flex; justify-content: flex-end; padding: 10px 20px 0; }
+.stage { flex: 1; padding: 4px 32px 0; overflow: auto; display: flex; flex-direction: column; }
+.stage > * { flex-shrink: 0; }
+.stage > .step-enter { flex: 1 0 auto; display: flex; flex-direction: column; }
+section.step { flex: 1 0 auto; display: flex; flex-direction: column; padding-bottom: 40px; }
+section.step:has(.next-bar) { padding-bottom: 0; }
+/* The way on, always in the same place: the bottom of the window. */
+.next-bar {
+  position: sticky; bottom: 0; margin-top: auto; padding: 14px 0 18px;
+  display: flex; justify-content: flex-end; align-items: center; gap: 14px;
+  background: var(--ink); border-top: 1px solid var(--line);
+}
+
+/* The menu at the top right: everything that is not part of building a model. */
+.app-menu { position: relative; }
+.app-menu-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px;
+  display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line);
+}
+.app-menu-list button { background: none; border: none; border-radius: 0; text-align: left; padding: 9px 14px; color: var(--text); }
+.app-menu-list button:hover, .app-menu-list button:focus-visible { background: var(--raise); }
+.computer-sheet { width: 560px; max-height: calc(100vh - 80px); overflow: auto; }
 .engine-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px;
   padding: 10px 14px; border: 1px solid var(--error); border-radius: 0; color: var(--error);
 }
+.engine-banner.starting { border-color: var(--line); color: var(--muted); }
+.stage > .update, .stage > .muted { margin-bottom: 18px; }
 
 .step-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
 .workshop .step-head h2 { font-size: 24px; font-weight: 600; color: var(--text); margin: 0; }
@@ -438,3 +465,38 @@ mark {
 @keyframes neuron-pulse { 60%, 100% { stroke-dashoffset: -100; } }
 @keyframes neuron-node { 0%, 100% { fill: var(--panel); } 15% { fill: var(--text); } }
 .run-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+
+/* ---- beginner tutorial ------------------------------------------------- */
+.tour {
+  position: fixed; z-index: 30; padding: 16px 18px 14px;
+  background: var(--panel); border: 1px solid var(--text); display: flex; flex-direction: column; gap: 8px;
+}
+.tour h3 { margin: 0; font-size: 16px; color: var(--text); }
+.tour p { margin: 0; line-height: 1.55; }
+.tour .tour-count { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+.tour-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.tour-ring { position: fixed; z-index: 29; border: 2px solid var(--text); pointer-events: none; }
+
+/* ---- projects ----------------------------------------------------------- */
+.projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.project-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.project-head h3 { margin: 0; }
+.versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.versions li { display: grid; grid-template-columns: 3ch minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: baseline; }
+.versions li .num { color: var(--muted); font-family: var(--mono); }
+.versions li .version-name { font-weight: 500; overflow-wrap: anywhere; }
+.versions li .muted { grid-column: 2; }
+.versions li .muted + .muted { grid-column: 3; grid-row: 1; text-align: right; }
+.versions li .muted + .muted + .muted { grid-column: 3; grid-row: 2; }
+.section-title { margin: 8px 0 0; font-size: 15px; }
+.upgrade-sheet { width: 560px; max-height: calc(100vh - 80px); overflow: auto; }
+.upgrade-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.upgrade-choices .choice { flex-wrap: wrap; text-align: left; }
+.upgrade-choices .reason { flex-basis: 100%; }
+.custom-shape { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+.custom-shape .hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
+.custom-shape input { width: 100%; }
+.upgrade-sheet .field { flex-direction: column; }
+.upgrade-sheet .field > span:first-child { min-width: 0; }
+.upgrade-sheet input[type='text'], .upgrade-sheet input[type='number'] { width: 100%; }
+.upgrade-sheet .field { align-items: stretch; text-align: left; }

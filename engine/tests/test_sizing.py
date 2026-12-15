@@ -15,7 +15,7 @@ def hw(vram_gb, device="cuda"):
 
 
 def test_preset_keys_in_order():
-    assert list(PRESETS) == ["tiny", "small", "medium", "large", "xl"]
+    assert list(PRESETS) == ["tiny", "small", "medium", "large", "xl", "gigantic"]
 
 
 def test_count_params_matches_model():
@@ -25,7 +25,8 @@ def test_count_params_matches_model():
 
 @pytest.mark.parametrize(
     "key,lo,hi",
-    [("tiny", 0.5e6, 2e6), ("small", 8e6, 13e6), ("medium", 40e6, 60e6), ("large", 100e6, 140e6), ("xl", 300e6, 400e6)],
+    [("tiny", 0.5e6, 2e6), ("small", 8e6, 13e6), ("medium", 40e6, 60e6), ("large", 100e6, 140e6), ("xl", 300e6, 400e6),
+     ("gigantic", 0.9e9, 1.1e9)],
 )
 def test_preset_sizes_match_spec(key, lo, hi):
     assert lo <= count_params(PRESETS[key].model_config(vocab_size=8192)) <= hi

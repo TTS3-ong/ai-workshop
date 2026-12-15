@@ -123,7 +123,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
       )}
       <CloseAppsWarning params={model.params} />
       <div className="actions">
-        <button className="primary" disabled={!ok || busy} onClick={() => void startTraining()}>
+        <button className="primary" data-tour="start-training" disabled={!ok || busy} onClick={() => void startTraining()}>
           {busy ? 'Starting…' : 'Start training'}
         </button>
       </div>

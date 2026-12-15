@@ -36,7 +36,7 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
   const { workshop: w, close } = await openWorkshop();
   const ids = await twoBots(w);
   // The runs were trained outside the UI: moving to another step makes the sidebar look at the runs again.
-  await w.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^Runs/ }).click();
+  await w.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^Projects/ }).click();
   await w.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
   await w.getByRole('heading', { level: 2, name: 'Chat' }).waitFor();
   const bot = w.getByLabel('Bot', { exact: true });

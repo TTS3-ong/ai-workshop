@@ -3,12 +3,15 @@ import { formatGB } from '../format';
 import { useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
 import { NeuronAnim, isLearning } from './NeuronAnim';
-import { formatDuration, liveFromDetail, reduceLive, timeLeftSeconds, type Live, type RunDetail } from './training';
+import { formatDuration, liveFromDetail, reduceLive, stepTimeLeftSeconds, timeLeftSeconds, type Live, type RunDetail } from './training';
 
 /** Open-model runs have no settings.model: their context is 512 tokens. */
 type Detail = RunDetail & {
   id: string;
   name: string;
+  kind?: string;
+  /** The version this one grew out of (an upgrade). */
+  grown_from?: string | null;
   settings: RunDetail['settings'] & { train: { batch_size: number }; model?: { block_size: number } };
 };
 
@@ -59,6 +62,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   const [actionError, setActionError] = useState<string | null>(null);
   const [pending, setPending] = useState<'pause' | 'resume' | 'end' | null>(null);
   const endAfterStop = useRef(false);
+  const [previous, setPrevious] = useState<Detail | null>(null);
   const runsChanged = useRunsChanged();
   // While the engine is down no answer to Pause or End will come: release the buttons.
   const engineReturns = useEngineReturns(() => {
@@ -95,6 +99,15 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
     });
     return off;
   }, [runId, runsChanged, engineReturns]);
+
+  // An upgrade shows the validation loss of the version it grew out of, for comparison.
+  const grownFrom = detail?.grown_from ?? null;
+  useEffect(() => {
+    if (!grownFrom) return;
+    void window.aiw.engineRequest<Detail>('GET', `/runs/${grownFrom}`).then((r) => {
+      if (r.status === 200) setPrevious(r.data);
+    });
+  }, [grownFrom]);
 
   // "End training" on a running run: pause first, then finish once it has stopped.
   useEffect(() => {
@@ -158,10 +171,30 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   if (loadError) return <p className="error-text">{loadError}</p>;
   if (!live || !detail) return <p className="muted">Loading the run…</p>;
 
-  const left = live.status === 'running' ? timeLeftSeconds(live, detail.settings.train.batch_size, detail.settings.model?.block_size ?? 512) : null;
+  const practice = detail.kind === 'practice';
+  const left =
+    live.status !== 'running'
+      ? null
+      : practice
+        ? stepTimeLeftSeconds(live)
+        : timeLeftSeconds(live, detail.settings.train.batch_size, detail.settings.model?.block_size ?? 512);
+  // An upgrade's curves continue where the version it grew out of stopped.
+  const offset = previous ? Math.max(0, ...previous.metrics.map((m) => m.step)) : 0;
   const series = [
-    { name: 'Training loss', color: SERIES_COLORS[0], points: live.losses.map((p) => ({ x: p.step, y: p.loss })) },
-    { name: 'Validation loss', color: SERIES_COLORS[1], points: live.evals.map((p) => ({ x: p.step, y: p.val })) },
+    { name: 'Training loss', color: SERIES_COLORS[0], points: live.losses.map((p) => ({ x: offset + p.step, y: p.loss })) },
+    { name: 'Validation loss', color: SERIES_COLORS[1], points: live.evals.map((p) => ({ x: offset + p.step, y: p.val })) },
+    ...(previous
+      ? [{
+          name: `${previous.name} (validation)`,
+          color: SERIES_COLORS[2],
+          points: previous.metrics.map((m) => ({ x: m.step, y: 'val_loss' in m ? m.val_loss : NaN })),
+        }]
+      : []),
+  ];
+  // Reward learning: the share of right answers, in percent.
+  const practiceSeries = [
+    { name: 'Right while practising', color: SERIES_COLORS[0], points: live.rewards.map((p) => ({ x: p.step, y: 100 * p.value })) },
+    { name: 'Right on test sums', color: SERIES_COLORS[1], points: live.accuracy.map((p) => ({ x: p.step, y: 100 * p.value })) },
   ];
   const canPause = live.status === 'running';
   const canResume = live.status === 'paused' || live.status === 'error' || live.status === 'created';
@@ -185,7 +218,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
           </p>
           <ul className="train-stats">
             {left !== null && <li>About {formatDuration(left)} left</li>}
-            {live.status === 'running' && live.tokensPerSec !== null && (
+            {live.status === 'running' && !practice && live.tokensPerSec !== null && (
               <li>{Math.round(live.tokensPerSec).toLocaleString('en')} tokens per second</li>
             )}
             {live.status === 'running' && live.memoryBytes !== null && <li>Memory in use: {formatGB(live.memoryBytes)}</li>}
@@ -227,7 +260,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
           </div>
         )}
       </div>
-      <LossChart series={series} />
+      {practice ? <LossChart series={practiceSeries} label="Right answers (%)" /> : <LossChart series={series} tour="loss" />}
       <div className="card">
         <h3>Watch it learn</h3>
         {live.samples.length === 0 ? (

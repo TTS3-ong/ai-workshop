@@ -19,7 +19,18 @@ function fmt(n: number): string {
   return String(Math.round(n * 1000) / 1000);
 }
 
-export function LossChart({ series, height = 260 }: { series: ChartSeries[]; height?: number }) {
+export function LossChart({
+  series,
+  height = 260,
+  tour,
+  label = 'Loss',
+}: {
+  series: ChartSeries[];
+  height?: number;
+  tour?: string;
+  /** What the y axis shows. */
+  label?: string;
+}) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverX, setHoverX] = useState<number | null>(null);
   const { paths, xTicks, yTicks } = scaleSeries(series, WIDTH, height, PAD);
@@ -67,7 +78,7 @@ export function LossChart({ series, height = 260 }: { series: ChartSeries[]; hei
   const tipLeft = hoverX !== null && sc.x(hoverX) > WIDTH / 2;
 
   return (
-    <figure className="loss-chart">
+    <figure className="loss-chart" data-tour={tour}>
       {series.length >= 2 && (
         <ul className="legend" aria-label="Legend">
           {series.map((s) => (
@@ -83,7 +94,7 @@ export function LossChart({ series, height = 260 }: { series: ChartSeries[]; hei
           ref={svgRef}
           viewBox={`0 0 ${WIDTH} ${height}`}
           role="img"
-          aria-label="Loss by step"
+          aria-label={`${label} by step`}
           onMouseMove={onMove}
           onMouseLeave={() => setHoverX(null)}
         >
@@ -106,7 +117,7 @@ export function LossChart({ series, height = 260 }: { series: ChartSeries[]; hei
             Step
           </text>
           <text className="axis-label" transform={`translate(12 ${height / 2}) rotate(-90)`} textAnchor="middle">
-            Loss
+            {label}
           </text>
           {series.map((s, i) => (
             <path

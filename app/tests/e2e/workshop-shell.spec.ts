@@ -1,19 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { ENGINE_PYTHON, launchApp } from './launch';
+import { ENGINE_PYTHON, launchApp, workshopShown } from './launch';
 
 test('the workshop shows the guided path and locks steps until they are ready', async () => {
-  const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
-  await expect(launcher.getByText('Engine: ready')).toBeVisible({ timeout: 60_000 });
-  const opened = app.waitForEvent('window');
-  await launcher.getByRole('button', { name: '▶ Start Workshop' }).click();
-  const w = await opened;
+  const { app, launcher: w } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
+  await workshopShown(w);
 
   const nav = w.getByRole('navigation', { name: 'Steps' });
   const steps = ['Data', 'Tokenizer', 'Model', 'Training', 'Generate', 'Chat fine-tuning', 'Chat'];
   for (const [i, name] of steps.entries()) {
     await expect(nav.getByRole('button', { name: new RegExp(`^${i + 1} ${name}( |$)`) })).toBeVisible();
   }
-  await expect(nav.getByRole('button', { name: /^Runs/ })).toBeVisible();
+  await expect(nav.getByRole('button', { name: /^Projects/ })).toBeVisible();
   const mark = (n: string) => nav.getByRole('listitem').filter({ hasText: n }).first().locator('.mark');
   await expect(mark('Data')).toHaveText('[-]');
   await expect(mark('Tokenizer')).toHaveText('[ ]');
@@ -23,7 +20,7 @@ test('the workshop shows the guided path and locks steps until they are ready', 
   expect(await color('Tokenizer')).toBe('rgb(94, 94, 94)'); // locked: --dim
   expect(await color('Data')).toBe('rgb(242, 242, 242)'); // current: --text
   expect(await nav.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-  await expect(nav.getByRole('button', { name: /^Runs/ }).locator('.mark')).toHaveText('[ ]');
+  await expect(nav.getByRole('button', { name: /^Projects/ }).locator('.mark')).toHaveText('[ ]');
   await expect(w.getByRole('heading', { level: 2, name: 'Data' })).toBeVisible();
   await expect(nav.getByRole('button', { name: /^2 Tokenizer/ })).toBeDisabled();
   await expect(nav.getByText('Choose your data first.')).toBeVisible();
@@ -33,10 +30,29 @@ test('the workshop shows the guided path and locks steps until they are ready', 
 
   const pid = await app.evaluate(() => (globalThis as any).__aiwTest.enginePid());
   process.kill(pid);
-  await expect(w.getByText('The engine is not running.')).toBeVisible({ timeout: 10_000 });
-  await w.getByRole('button', { name: 'Show launcher' }).click();
-  await expect
-    .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('#/launcher'))?.isVisible()))
-    .toBe(true);
+  await expect(w.getByText('The engine stopped unexpectedly.')).toBeVisible({ timeout: 10_000 });
+  await expect(w.getByRole('button', { name: 'Restart engine' })).toBeVisible();
+  await app.close();
+});
+
+test('a step shows only what to do; the explanation opens on request and Next stays at the bottom', async () => {
+  const { app, launcher: w } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
+  await workshopShown(w);
+  const step = w.getByRole('region', { name: 'Data' });
+  await expect(step.getByRole('complementary', { name: 'Learn' })).toHaveCount(0);
+  const toggle = step.getByRole('button', { name: "What's happening here?" });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(step.getByRole('complementary', { name: 'Learn' })).toBeVisible();
+  await step.getByRole('button', { name: 'Hide the explanation' }).click();
+  await expect(step.getByRole('complementary', { name: 'Learn' })).toHaveCount(0);
+
+  // The Next button sits in the bar at the bottom of the window, wherever the step's content ends.
+  const next = w.getByRole('button', { name: 'Next: Tokenizer' });
+  const bar = w.locator('.next-bar');
+  await expect(bar.getByRole('button', { name: 'Next: Tokenizer' })).toBeVisible();
+  const box = await next.boundingBox();
+  const height = await w.evaluate(() => window.innerHeight);
+  expect(box!.y + box!.height).toBeGreaterThan(height - 60);
   await app.close();
 });

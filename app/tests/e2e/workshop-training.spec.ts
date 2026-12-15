@@ -62,7 +62,7 @@ test('pause, resume and end a run', async () => {
   await close();
 });
 
-test('closing and reopening the Workshop reattaches to the running run', async () => {
+test('a Workshop that starts again reattaches to the running run', async () => {
   const started = await openWorkshop();
   const w = started.workshop;
   await toTraining(w);
@@ -70,10 +70,8 @@ test('closing and reopening the Workshop reattaches to the running run', async (
   await expect.poll(() => stepNow(w), { timeout: 60_000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await validationPath(w).getAttribute('d'))?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
 
-  await w.close();
-  const reopened = started.app.waitForEvent('window');
-  await started.launcher.getByRole('button', { name: '▶ Start Workshop' }).click();
-  const w2 = await reopened;
+  await w.reload(); // the Workshop starts again from nothing
+  const w2 = w;
   await w2.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^4 Training/ }).click({ timeout: 30_000 });
   expect((await validationPath(w2).getAttribute('d', { timeout: 30_000 })) ?? '').not.toBe('');
   const first = await stepNow(w2);
@@ -131,17 +129,17 @@ test('a start retried after an error uses the edited settings', async () => {
 });
 
 test('after an engine crash and restart the run shows as paused and can resume', async () => {
-  const { app, launcher, workshop: w, close } = await openWorkshop();
+  const { app, workshop: w, close } = await openWorkshop();
   await toTraining(w);
   await start(w, 100000);
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });
   await w.getByRole('button', { name: 'Pause' }).click();
   const pid = await app.evaluate(() => (globalThis as any).__aiwTest.enginePid());
   process.kill(pid);
-  await expect(w.getByText('The engine is not running.')).toBeVisible({ timeout: 30_000 });
-  await w.getByRole('button', { name: 'Show launcher' }).click();
-  await launcher.getByRole('button', { name: 'Restart engine' }).click();
-  await expect(w.getByText('The engine is not running.')).toBeHidden({ timeout: 60_000 });
+  await expect(w.getByText('The engine stopped unexpectedly.')).toBeVisible({ timeout: 30_000 });
+  await w.getByRole('button', { name: 'Restart engine' }).click();
+  await expect(w.getByText('The engine stopped unexpectedly.')).toBeHidden({ timeout: 60_000 });
+  await expect(w.getByText('Starting the engine…')).toBeHidden({ timeout: 60_000 });
   await expect(w.getByText('Paused', { exact: true })).toBeVisible({ timeout: 30_000 });
   await w.getByRole('button', { name: 'Resume' }).click();
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });

@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import type { Settings, ValidationResult } from '../shared/types';
 
 export function defaultSettings(userDataDir: string): Settings {
-  return { dataDir: join(userDataDir, 'data'), gpuMemoryPercent: 90, cpuThreads: null };
+  return { dataDir: join(userDataDir, 'data'), gpuMemoryPercent: 90, cpuThreads: null, tutorialSeen: false };
 }
 
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
@@ -25,6 +25,7 @@ export function loadSettings(file: string, userDataDir: string): Settings {
     dataDir: typeof raw.dataDir === 'string' && isAbsolute(raw.dataDir) ? raw.dataDir : d.dataDir,
     gpuMemoryPercent: validPercent(raw.gpuMemoryPercent) ? raw.gpuMemoryPercent : d.gpuMemoryPercent,
     cpuThreads: validThreads(raw.cpuThreads) ? raw.cpuThreads : d.cpuThreads,
+    tutorialSeen: typeof raw.tutorialSeen === 'boolean' ? raw.tutorialSeen : d.tutorialSeen,
   };
 }
 

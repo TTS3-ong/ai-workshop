@@ -61,7 +61,6 @@ function setup(opts: {
       return { install: opts.install ?? (async () => true) };
     },
     chooseFolder: async () => '/chosen',
-    openWorkshopWindow: async () => {},
     broadcast: (channel, payload) => broadcasts.push([channel, payload]),
     fetch,
     catalog: () => opts.catalog ?? [],
@@ -207,6 +206,19 @@ describe('IPC handlers', () => {
     expect((await h.getSettings()).cpuThreads).toBe(1);
   });
 
+  test('the tutorial is marked as seen without restarting the engine, and saving settings keeps the mark', async () => {
+    const { h, engines } = setup({ marker: true });
+    await h.startEngineIfInstalled();
+    expect((await h.getSettings()).tutorialSeen).toBe(false);
+    const before = await h.getSettings();
+    await h.markTutorialSeen();
+    expect((await h.getSettings()).tutorialSeen).toBe(true);
+    expect(engines.length).toBe(1);
+    // A settings sheet opened before the mark still holds tutorialSeen: false.
+    await h.saveSettings({ ...before, cpuThreads: 1 });
+    expect((await h.getSettings()).tutorialSeen).toBe(true);
+  });
+
   test('saving unchanged settings does not restart', async () => {
     const { h, engines } = setup({ marker: true });
     await h.startEngineIfInstalled();
@@ -274,7 +286,7 @@ describe('IPC handlers', () => {
       run: noGpu, platform: 'linux', arch: 'x64', env: { enginePython: '/dev/python' },
       engineFactory: (o) => { const e = new FakeEngine(o); engines.push(e); return e; },
       installerFactory: () => ({ install: async () => true }),
-      chooseFolder: async () => null, openWorkshopWindow: async () => {}, broadcast: () => {},
+      chooseFolder: async () => null, broadcast: () => {},
       fetch, catalog: () => [], chooseTextSource: async () => null, chooseSharePath: async () => null,
     });
     expect((await h.getLauncherState()).needsInstall).toBe(false);

@@ -33,7 +33,7 @@ test('runs are listed, compared and opened', async () => {
   await trainedRun(w, 'Slow learner', 0.0003);
   await trainedRun(w, 'Fast learner', 0.001);
 
-  await w.getByRole('button', { name: /^Runs/ }).click();
+  await w.getByRole('button', { name: /^Projects/ }).click();
   const rows = w.getByRole('table', { name: 'Runs' }).getByRole('row');
   await expect(rows.filter({ hasText: 'Slow learner' })).toHaveCount(1, { timeout: 10_000 });
   await expect(rows.filter({ hasText: 'Fast learner' })).toHaveCount(1);
@@ -61,7 +61,7 @@ test('runs are listed, compared and opened', async () => {
 
 test('with no runs the list says how to make one', async () => {
   const { workshop: w, close } = await openWorkshop();
-  await w.getByRole('button', { name: /^Runs/ }).click();
+  await w.getByRole('button', { name: /^Projects/ }).click();
   await expect(w.getByText('No runs yet. Train a model in step 4 to see it here.')).toBeVisible({ timeout: 10_000 });
   await close();
 });
@@ -77,7 +77,7 @@ test('a chat fine-tune shows its type and its conversation set', async () => {
     if (r.status !== 200) throw new Error(JSON.stringify(r.data));
   }, parent);
 
-  await w.getByRole('button', { name: /^Runs/ }).click();
+  await w.getByRole('button', { name: /^Projects/ }).click();
   const runs = w.getByRole('table', { name: 'Runs' });
   await expect(runs.getByRole('columnheader', { name: 'Type' })).toBeVisible({ timeout: 10_000 });
   const chatRow = runs.getByRole('row').filter({ hasText: 'Chat model' });
@@ -99,7 +99,7 @@ test('a run is deleted only after confirming', async () => {
   await trainedRun(w, 'Keep me', 0.0003);
   await trainedRun(w, 'Old run', 0.0003);
 
-  await w.getByRole('button', { name: /^Runs/ }).click();
+  await w.getByRole('button', { name: /^Projects/ }).click();
   const rows = w.getByRole('table', { name: 'Runs' }).getByRole('row');
   await expect(rows.filter({ hasText: 'Old run' })).toHaveCount(1, { timeout: 10_000 });
 
