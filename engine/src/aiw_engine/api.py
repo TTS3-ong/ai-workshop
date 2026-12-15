@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
+from .arithmetic import ARITHMETIC_DATASETS
 from .benchmark import estimate_duration, suggested_steps
 from .chat import (
     END,
@@ -204,6 +205,8 @@ def _train_tokenizer(text: str, kind: str, vocab_size: int | None) -> Tokenizer:
 
 def _fingerprint(source: str) -> tuple:
     """Changes when the text behind a source changes (for the one-entry caches)."""
+    if source in ARITHMETIC_DATASETS:
+        return ("generated",)  # the same text every time
     path = BUILTIN_DATASETS.get(source) or Path(source).expanduser()
     try:
         if path.is_dir():

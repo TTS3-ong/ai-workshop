@@ -67,6 +67,19 @@ def test_clean_to_nothing_is_an_error():
         clean_text("日本語", CleanOptions(ascii_only=True))
 
 
+def test_builtin_arithmetic_datasets_load():
+    assert load_text("arithmetic").startswith("864+394=1258\n")
+    assert "Answer" in load_text("arithmetic-steps").splitlines()[0]
+
+
+def test_arithmetic_datasets_are_listed_after_shakespeare(tmp_path):
+    items = list_datasets(tmp_path)
+    assert [d["key"] for d in items[:3]] == ["shakespeare", "arithmetic", "arithmetic-steps"]
+    assert [d["name"] for d in items[1:3]] == ["Arithmetic (addition)", "Arithmetic with worked steps"]
+    assert all(d["builtin"] and d["source"] == d["key"] for d in items[1:3])
+    assert items[1]["size_bytes"] == len(load_text("arithmetic").encode())
+
+
 def test_list_datasets_includes_downloads_not_parts(tmp_path):
     (tmp_path / "datasets").mkdir()
     (tmp_path / "datasets" / "a.txt").write_text("hello")
