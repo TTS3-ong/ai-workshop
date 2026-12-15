@@ -16,7 +16,7 @@ interface RunRow {
   has_checkpoint: boolean;
   size_name: string | null;
   params: number | null;
-  kind?: 'pretrain' | 'chat' | 'open';
+  kind?: 'pretrain' | 'chat' | 'practice' | 'open';
   parent_name?: string | null;
   project?: string | null;
   version?: number | null;
@@ -71,6 +71,7 @@ function sizeOf(r: RunRow): string {
 function typeOf(r: RunRow): string {
   if (r.kind === 'open') return 'Open model, chat fine-tune';
   if (r.kind === 'chat') return `Chat fine-tune of ${r.parent_name ?? 'a deleted run'}`;
+  if (r.kind === 'practice') return `Reward learning of ${r.parent_name ?? 'a deleted run'}`;
   return 'Pretrained';
 }
 

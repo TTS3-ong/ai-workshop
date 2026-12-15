@@ -16,6 +16,7 @@ describe('stepStatus', () => {
       generate: { enabled: false, reason: 'Train a model first.' },
       finetune: { enabled: true, reason: null },
       chat: { enabled: false, reason: 'Train or fine-tune a model first.' },
+      practice: { enabled: false, reason: 'Train a model first.' },
       runs: { enabled: true, reason: null },
     });
   });
@@ -29,6 +30,7 @@ describe('stepStatus', () => {
     expect(stepStatus({ ...initialDraft, activeRunId: 'r1' }, false).training.enabled).toBe(true);
     expect(stepStatus(initialDraft, true).generate.enabled).toBe(true);
     expect(stepStatus(initialDraft, true).chat.enabled).toBe(true);
+    expect(stepStatus(initialDraft, true).practice.enabled).toBe(true);
   });
 });
 

@@ -6,7 +6,7 @@ export interface VersionRow {
   status: 'created' | 'running' | 'paused' | 'finished' | 'error';
   created_at: string;
   has_checkpoint: boolean;
-  kind?: 'pretrain' | 'chat' | 'open';
+  kind?: 'pretrain' | 'chat' | 'practice' | 'open';
   project?: string | null;
   version?: number | null;
   grown_from?: string | null;

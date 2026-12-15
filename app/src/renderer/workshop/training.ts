@@ -4,8 +4,13 @@ export interface Live {
   maxSteps: number;
   losses: { step: number; loss: number }[];
   evals: { step: number; train: number; val: number }[];
+  /** Reward learning: the share of right tries in each step (0 to 1). */
+  rewards: { step: number; value: number }[];
+  /** Reward learning: the share of test sums answered right (0 to 1). */
+  accuracy: { step: number; value: number }[];
   samples: { step: number; text: string }[];
   tokensPerSec: number | null;
+  secondsPerStep: number | null;
   memoryBytes: number | null;
   error: { message: string; suggestion: string } | null;
 }
@@ -13,7 +18,7 @@ export interface Live {
 export interface RunDetail {
   status: Live['status'];
   settings: { train: { max_steps: number } };
-  metrics: { step: number; train_loss: number; val_loss: number }[];
+  metrics: ({ step: number; train_loss: number; val_loss: number } | { step: number; accuracy: number })[];
   samples: { step: number; text: string }[];
 }
 
@@ -25,9 +30,12 @@ export function liveFromDetail(detail: RunDetail): Live {
     step: steps.length ? Math.max(...steps) : 0,
     maxSteps: detail.settings.train.max_steps,
     losses: [],
-    evals: detail.metrics.map((m) => ({ step: m.step, train: m.train_loss, val: m.val_loss })),
+    evals: detail.metrics.flatMap((m) => ('accuracy' in m ? [] : [{ step: m.step, train: m.train_loss, val: m.val_loss }])),
+    rewards: [],
+    accuracy: detail.metrics.flatMap((m) => ('accuracy' in m ? [{ step: m.step, value: m.accuracy }] : [])),
     samples: detail.samples.map((s) => ({ step: s.step, text: s.text })),
     tokensPerSec: null,
+    secondsPerStep: null,
     memoryBytes: null,
     error: null,
   };
@@ -46,19 +54,28 @@ export function reduceLive(s: Live, e: { type: string; [k: string]: unknown }): 
   switch (e.type) {
     case 'step': {
       const step = Number(e.step);
+      const running = {
+        ...s,
+        status: 'running' as const,
+        step,
+        tokensPerSec: typeof e.tokens_per_sec === 'number' ? e.tokens_per_sec : s.tokensPerSec,
+        secondsPerStep: typeof e.seconds_per_step === 'number' ? e.seconds_per_step : s.secondsPerStep,
+        memoryBytes: typeof e.memory_bytes === 'number' ? e.memory_bytes : s.memoryBytes,
+      };
+      if (typeof e.reward === 'number') {
+        const rewards = [...s.rewards, { step, value: e.reward }];
+        return { ...running, rewards: rewards.length > MAX_LOSS_POINTS ? thin(rewards) : rewards };
+      }
       const losses = [...s.losses, { step, loss: Number(e.loss) }];
       return {
-        ...s,
-        status: 'running',
-        step,
+        ...running,
         losses: losses.length > MAX_LOSS_POINTS ? thin(losses) : losses,
-        tokensPerSec: typeof e.tokens_per_sec === 'number' ? e.tokens_per_sec : s.tokensPerSec,
-        memoryBytes: typeof e.memory_bytes === 'number' ? e.memory_bytes : s.memoryBytes,
       };
     }
     case 'checkpoint':
       return { ...s, status: 'running' };
     case 'eval':
+      if (typeof e.accuracy === 'number') return { ...s, accuracy: [...s.accuracy, { step: Number(e.step), value: e.accuracy }] };
       return {
         ...s,
         evals: [...s.evals, { step: Number(e.step), train: Number(e.train_loss), val: Number(e.val_loss) }],
@@ -84,6 +101,12 @@ export function reduceLive(s: Live, e: { type: string; [k: string]: unknown }): 
 export function timeLeftSeconds(s: Live, batchSize: number, blockSize: number): number | null {
   if (!s.tokensPerSec || s.tokensPerSec <= 0) return null;
   return (Math.max(0, s.maxSteps - s.step) * batchSize * blockSize) / s.tokensPerSec;
+}
+
+/** Seconds until the run reaches maxSteps, from the time a step takes (reward learning steps use no fixed number of tokens). */
+export function stepTimeLeftSeconds(s: Live): number | null {
+  if (!s.secondsPerStep || s.secondsPerStep <= 0) return null;
+  return Math.max(0, s.maxSteps - s.step) * s.secondsPerStep;
 }
 
 /** How often to evaluate, write a sample and save, scaled to the run's length. */

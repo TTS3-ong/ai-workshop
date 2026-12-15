@@ -5,6 +5,7 @@ import {
   liveFromDetail,
   reduceLive,
   schedule,
+  stepTimeLeftSeconds,
   timeLeftSeconds,
   type Live,
 } from '../../src/renderer/workshop/training';
@@ -15,8 +16,11 @@ const base: Live = {
   maxSteps: 100,
   losses: [],
   evals: [],
+  rewards: [],
+  accuracy: [],
   samples: [],
   tokensPerSec: null,
+  secondsPerStep: null,
   memoryBytes: null,
   error: null,
 };
@@ -86,6 +90,16 @@ describe('reduceLive', () => {
     expect(s.losses.at(-1)!.step).toBe(200_000);
   });
 
+  test('reward learning: a step reports the share of right tries, an eval the share of right test sums', () => {
+    let s = reduceLive(base, { type: 'step', step: 10, reward: 0.25, seconds_per_step: 0.5 });
+    s = reduceLive(s, { type: 'eval', step: 10, accuracy: 0.4 });
+    expect(s.rewards).toEqual([{ step: 10, value: 0.25 }]);
+    expect(s.accuracy).toEqual([{ step: 10, value: 0.4 }]);
+    expect(s.losses).toEqual([]);
+    expect(s.evals).toEqual([]);
+    expect(s.secondsPerStep).toBe(0.5);
+  });
+
   test('unknown events leave the state unchanged', () => {
     expect(reduceLive(base, { type: 'mystery' })).toBe(base);
   });
@@ -112,6 +126,27 @@ describe('liveFromDetail', () => {
     expect(s.samples).toEqual([{ step: 20, text: 'hello' }]);
     expect(s.losses).toEqual([]);
     expect(s.error).toBeNull();
+  });
+});
+
+describe('liveFromDetail (reward learning)', () => {
+  test('rebuilds the share of right test sums', () => {
+    const s = liveFromDetail({
+      status: 'paused',
+      settings: { train: { max_steps: 200 } },
+      metrics: [{ step: 0, accuracy: 0.1 }, { step: 20, accuracy: 0.3 }],
+      samples: [],
+    });
+    expect(s.accuracy).toEqual([{ step: 0, value: 0.1 }, { step: 20, value: 0.3 }]);
+    expect(s.evals).toEqual([]);
+    expect(s.step).toBe(20);
+  });
+});
+
+describe('stepTimeLeftSeconds', () => {
+  test('remaining steps times seconds per step', () => {
+    expect(stepTimeLeftSeconds({ ...base, step: 40, secondsPerStep: 0.5 })).toBe(30);
+    expect(stepTimeLeftSeconds({ ...base, step: 40 })).toBeNull();
   });
 });
 

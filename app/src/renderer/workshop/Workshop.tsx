@@ -6,6 +6,7 @@ import { EngineBanner } from './EngineBanner';
 import { FinetuneStep } from './FinetuneStep';
 import { GenerateStep } from './GenerateStep';
 import { ModelStep } from './ModelStep';
+import { PracticeStep } from './PracticeStep';
 import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
 import { RunsView } from './RunsView';
 import { StepFrame } from './StepFrame';
@@ -29,6 +30,7 @@ const PATH: { key: StepKey; title: string }[] = [
   { key: 'generate', title: 'Generate' },
   { key: 'finetune', title: 'Chat fine-tuning' },
   { key: 'chat', title: 'Chat' },
+  { key: 'practice', title: 'Reward learning' },
 ];
 
 /** What the sidebar says under a step that is open: the choice made there. */
@@ -53,6 +55,7 @@ function stepView(key: StepKey): ReactNode {
   if (key === 'generate') return <GenerateStep />;
   if (key === 'finetune') return <FinetuneStep />;
   if (key === 'chat') return <ChatStep />;
+  if (key === 'practice') return <PracticeStep />;
   if (key === 'runs') return <RunsView />;
   const title = PATH.find((p) => p.key === key)!.title;
   return <StepFrame title={title} learn={null}>{null}</StepFrame>;
@@ -79,13 +82,15 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
     });
   }, [current, runsVersion]);
   // A run that is training when the Workshop opens (e.g. after its window was closed) is shown
-  // in Training, or in Chat fine-tuning when it is a fine-tune.
+  // in Training, in Chat fine-tuning when it is a fine-tune, or in Reward learning.
   useEffect(() => {
     void window.aiw.engineRequest<{ id: string; status: string; kind?: string }[]>('GET', '/runs').then((r) => {
       const running = r.status === 200 && Array.isArray(r.data) ? r.data.find((x) => x.status === 'running') : undefined;
       if (!running) return;
       if (running.kind === 'chat' || running.kind === 'open') {
         setDraft((d) => (d.finetuneRunId ? d : { ...d, finetuneRunId: running.id }));
+      } else if (running.kind === 'practice') {
+        setDraft((d) => (d.practiceRunId ? d : { ...d, practiceRunId: running.id }));
       } else {
         setDraft((d) => (d.activeRunId ? d : { ...d, activeRunId: running.id }));
       }
