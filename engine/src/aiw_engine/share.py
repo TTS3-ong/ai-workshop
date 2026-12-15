@@ -84,7 +84,7 @@ def _is_int(v, low: int = 1) -> bool:
 def _check_settings(settings: dict) -> None:
     """Every setting the engine and the app read has the type they expect."""
     kind = settings.get("kind", "pretrain")
-    if kind not in ("pretrain", "chat", "open"):
+    if kind not in ("pretrain", "chat", "practice", "open"):
         raise ValueError("unknown kind")
     for key in ("preset", "open_model", "parent", "source", "dataset"):
         if settings.get(key) is not None and not isinstance(settings[key], str):

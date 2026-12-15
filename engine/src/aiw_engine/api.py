@@ -38,6 +38,7 @@ from .grow import grow_state, growth_problem
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig
+from .practice import TRIES, PracticeTrainer
 from .openmodels import (
     OPEN_MODELS,
     OpenModelMissing,
@@ -165,6 +166,11 @@ class PathBody(BaseModel):
 class FinetuneBody(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     dataset: str = Field(min_length=1)
+    train: TrainSpec = TrainSpec()
+
+
+class PracticeBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
     train: TrainSpec = TrainSpec()
 
 
@@ -594,7 +600,7 @@ def create_app(
         if kind == "open":
             m = OPEN_MODELS.get(s["settings"].get("open_model") or "")
             out["size_name"], out["params"] = (m.name, m.params) if m else (None, None)
-        if kind == "chat":
+        if kind in ("chat", "practice"):
             try:
                 out["parent_name"] = store.get(s["settings"]["parent"]).name
             except (KeyError, TypeError):
@@ -623,10 +629,11 @@ def create_app(
         kind = s.get("kind", "pretrain")
         tok = load_tokenizer(run.dir / "tokenizer.json")
         tc = TrainConfig.from_dict(s["train"])
-        if kind == "chat":
+        if kind in ("chat", "practice"):
             cfg = ModelConfig.from_dict(s["model"])
-            examples = ChatExamples(load_conversations(s["dataset"], data_dir), tok, cfg.block_size, tc.seed,
-                                    clean=s.get("clean"))
+            if kind == "chat":
+                examples = ChatExamples(load_conversations(s["dataset"], data_dir), tok, cfg.block_size, tc.seed,
+                                        clean=s.get("clean"))
             parent = None
             if not run.checkpoint_path.exists():
                 try:
@@ -668,6 +675,15 @@ def create_app(
                         run, tc, tok, model, examples, hw().device, ckpt_meta={"model_cfg": cfg.to_dict()},
                         sample_prompt=clean_for_chat(chat_prompt([], "Hello! Who are you?"), s.get("clean")),
                         sample_stop=END,
+                    )
+                elif kind == "practice":
+                    torch.manual_seed(tc.seed)
+                    model = GPT(cfg)
+                    if parent is not None:  # start from the parent's weights; a resume loads this run's own
+                        model.load_state_dict(parent.load_checkpoint()["model"])
+                    trainer = PracticeTrainer(
+                        run, tc, tok, model, hw().device, steps=ARITHMETIC_DATASETS[s["source"]],
+                        clean=s.get("clean"), ckpt_meta={"model_cfg": cfg.to_dict()},
                     )
                 elif kind == "open":
                     model, _ = load_open_model(data_dir, key)
@@ -990,6 +1006,41 @@ def create_app(
                 "parent": parent.id,
                 "dataset": body.dataset,
                 "source": ps.get("source"),
+                "preset": ps.get("preset"),
+                "tokenizer": ps.get("tokenizer"),
+                "model": ps["model"],
+                "clean": ps.get("clean", {}),
+                "train": tc.to_dict(),
+                "fit": fit.to_dict(),
+            },
+        )
+        shutil.copyfile(parent.dir / "tokenizer.json", run.dir / "tokenizer.json")
+        return listed(run)
+
+    @app.post("/runs/{run_id}/practice")
+    def practice(run_id: str, body: PracticeBody):
+        """Reward learning: a new run that practises sums, starting from a model trained on arithmetic."""
+        parent = get_run(run_id)
+        ps = parent.settings
+        if ps.get("kind", "pretrain") not in ("pretrain", "practice") or ps.get("source") not in ARITHMETIC_DATASETS:
+            raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
+        trained(parent)
+        cfg = ModelConfig.from_dict(ps["model"])
+        t = body.train.model_dump(exclude_none=True)
+        t.setdefault("learning_rate", 3e-6)
+        t.setdefault("batch_size", 8)
+        t.setdefault("max_steps", 200)
+        t.setdefault("warmup_steps", min(10, t["max_steps"] // 10))
+        tc = TrainConfig.from_dict(t)
+        fit = assess(cfg, hw(), tc.batch_size * TRIES, memory_fraction)
+        if fit.status == "too_big":
+            raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
+        run = store.create(
+            body.name,
+            {
+                "kind": "practice",
+                "parent": parent.id,
+                "source": ps["source"],
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),
                 "model": ps["model"],
