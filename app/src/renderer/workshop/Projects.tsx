@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatParams } from '../format';
-import { canUpgrade, upgradeName, type Project, type VersionRow } from './projects';
+import { canUpgrade, upgradeName, type Project, type VersionRow } from './project-list';
 
 /** What the project cards need of a run. */
 export interface ProjectRun extends VersionRow {

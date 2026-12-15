@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TOUR } from './tour';
+import { TOUR } from './tour-stops';
 
 interface Box {
   top: number;

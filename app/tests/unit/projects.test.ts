@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { canUpgrade, groupProjects, upgradeName, type VersionRow } from '../../src/renderer/workshop/projects';
+import { canUpgrade, groupProjects, upgradeName, type VersionRow } from '../../src/renderer/workshop/project-list';
 
 const run = (over: Partial<VersionRow>): VersionRow => ({
   id: 'x', name: 'x', status: 'finished', created_at: '2026-12-01T10:00:00', has_checkpoint: true,

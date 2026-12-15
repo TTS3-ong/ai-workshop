@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { initialDraft, type Draft } from '../../src/renderer/workshop/draft';
-import { TOUR, tourStage } from '../../src/renderer/workshop/tour';
+import { TOUR, tourStage } from '../../src/renderer/workshop/tour-stops';
 
 const data = { name: 'Tiny Shakespeare', source: 'shakespeare' };
 const tok = { kind: 'char' as const, vocabSize: null, actualVocab: 65 };

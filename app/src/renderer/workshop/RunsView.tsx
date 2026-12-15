@@ -6,7 +6,7 @@ import { LossChart, SERIES_COLORS } from './LossChart';
 import { aiwFileName, importedMessage } from './share';
 import { StepFrame } from './StepFrame';
 import { ProjectCards, UpgradeDialog, type ProjectRun } from './Projects';
-import { groupProjects, type Project } from './projects';
+import { groupProjects, type Project } from './project-list';
 
 interface RunRow {
   id: string;

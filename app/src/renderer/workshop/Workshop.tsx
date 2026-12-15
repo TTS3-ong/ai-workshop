@@ -20,7 +20,7 @@ import type { LauncherModel } from '../launcher/useLauncher';
 import { AppMenu } from './AppMenu';
 import { ComputerPanel } from './ComputerPanel';
 import { Tour } from './Tour';
-import { tourStage } from './tour';
+import { tourStage } from './tour-stops';
 
 const PATH: { key: StepKey; title: string }[] = [
   { key: 'data', title: 'Data' },
