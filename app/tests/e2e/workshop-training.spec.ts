@@ -139,6 +139,7 @@ test('after an engine crash and restart the run shows as paused and can resume',
   await expect(w.getByText('The engine stopped unexpectedly.')).toBeVisible({ timeout: 30_000 });
   await w.getByRole('button', { name: 'Restart engine' }).click();
   await expect(w.getByText('The engine stopped unexpectedly.')).toBeHidden({ timeout: 60_000 });
+  await expect(w.getByText('Starting the engine…')).toBeHidden({ timeout: 60_000 });
   await expect(w.getByText('Paused', { exact: true })).toBeVisible({ timeout: 30_000 });
   await w.getByRole('button', { name: 'Resume' }).click();
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });

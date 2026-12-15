@@ -141,7 +141,7 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
               <span className="mark" aria-hidden="true">
                 {pathMark(current === 'runs', false)}
               </span>
-              <span className="title">Runs</span> <span className="note">Saved training runs and Compare</span>
+              <span className="title">Projects</span> <span className="note">Your models, upgrades and Compare</span>
             </button>
           </nav>
           <div className="main-col">

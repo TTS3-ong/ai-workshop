@@ -9,6 +9,8 @@ import { formatDuration, liveFromDetail, reduceLive, timeLeftSeconds, type Live,
 type Detail = RunDetail & {
   id: string;
   name: string;
+  /** The version this one grew out of (an upgrade). */
+  grown_from?: string | null;
   settings: RunDetail['settings'] & { train: { batch_size: number }; model?: { block_size: number } };
 };
 
@@ -59,6 +61,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   const [actionError, setActionError] = useState<string | null>(null);
   const [pending, setPending] = useState<'pause' | 'resume' | 'end' | null>(null);
   const endAfterStop = useRef(false);
+  const [previous, setPrevious] = useState<Detail | null>(null);
   const runsChanged = useRunsChanged();
   // While the engine is down no answer to Pause or End will come: release the buttons.
   const engineReturns = useEngineReturns(() => {
@@ -95,6 +98,15 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
     });
     return off;
   }, [runId, runsChanged, engineReturns]);
+
+  // An upgrade shows the validation loss of the version it grew out of, for comparison.
+  const grownFrom = detail?.grown_from ?? null;
+  useEffect(() => {
+    if (!grownFrom) return;
+    void window.aiw.engineRequest<Detail>('GET', `/runs/${grownFrom}`).then((r) => {
+      if (r.status === 200) setPrevious(r.data);
+    });
+  }, [grownFrom]);
 
   // "End training" on a running run: pause first, then finish once it has stopped.
   useEffect(() => {
@@ -159,9 +171,18 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   if (!live || !detail) return <p className="muted">Loading the run…</p>;
 
   const left = live.status === 'running' ? timeLeftSeconds(live, detail.settings.train.batch_size, detail.settings.model?.block_size ?? 512) : null;
+  // An upgrade's curves continue where the version it grew out of stopped.
+  const offset = previous ? Math.max(0, ...previous.metrics.map((m) => m.step)) : 0;
   const series = [
-    { name: 'Training loss', color: SERIES_COLORS[0], points: live.losses.map((p) => ({ x: p.step, y: p.loss })) },
-    { name: 'Validation loss', color: SERIES_COLORS[1], points: live.evals.map((p) => ({ x: p.step, y: p.val })) },
+    { name: 'Training loss', color: SERIES_COLORS[0], points: live.losses.map((p) => ({ x: offset + p.step, y: p.loss })) },
+    { name: 'Validation loss', color: SERIES_COLORS[1], points: live.evals.map((p) => ({ x: offset + p.step, y: p.val })) },
+    ...(previous
+      ? [{
+          name: `${previous.name} (validation)`,
+          color: SERIES_COLORS[2],
+          points: previous.metrics.map((m) => ({ x: m.step, y: m.val_loss ?? NaN })),
+        }]
+      : []),
   ];
   const canPause = live.status === 'running';
   const canResume = live.status === 'paused' || live.status === 'error' || live.status === 'created';
