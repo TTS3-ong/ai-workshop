@@ -45,15 +45,28 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
 
   await openFinetune(w);
   await expect(w.getByRole('radio', { name: 'Your own model' })).toBeChecked();
-  await expect(w.getByRole('radio', { name: /Chat basics/ })).toBeChecked({ timeout: 30_000 });
+  await expect(w.getByRole('radio', { name: /Everyday chat and instructions/ })).toBeChecked({ timeout: 30_000 });
   const preview = w.getByRole('region', { name: 'Conversation preview' });
   await expect(preview.locator('mark').first()).toBeVisible({ timeout: 30_000 });
   await expect(w.getByText('Only the highlighted words are trained.')).toBeVisible();
   await expect(w.getByLabel('Name')).toHaveValue('Tiny on Tiny Shakespeare (chat)');
+  // The settings follow the chosen conversations.
+  await expect(w.getByLabel('Fine-tuning steps')).toHaveValue('4500');
+  await w.getByText('Advanced', { exact: true }).click();
+  await expect(w.getByLabel('Learning rate')).toHaveValue('6e-4');
+  await w.getByRole('radio', { name: /Chat basics/ }).click();
+  await expect(w.getByLabel('Fine-tuning steps')).toHaveValue('100');
+  await expect(w.getByLabel('Learning rate')).toHaveValue('1e-4');
+  await w.getByRole('radio', { name: /Everyday chat and instructions/ }).click();
   await w.getByLabel('Fine-tuning steps').fill('30');
   await w.getByRole('button', { name: 'Start fine-tuning' }).click();
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
   await expect(progress(w)).toContainText('Step 30 of 30');
+  // Both lines are still there after another page was open.
+  await nav(w).getByRole('button', { name: /^1 Data/ }).click();
+  await openFinetune(w);
+  await expect(w.locator('.loss-chart path.series')).toHaveCount(2);
+  for (const line of await w.locator('.loss-chart path.series').all()) await expect(line).toHaveAttribute('d', /L/);
   await expect(w.getByRole('list', { name: 'Watch it learn' }).getByRole('listitem').first()).toContainText(
     'User: Hello! Who are you?',
   );

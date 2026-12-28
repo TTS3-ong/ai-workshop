@@ -25,12 +25,14 @@ export interface RunDetail {
 /** Rebuild the live view of a saved run from GET /runs/{id}. */
 export function liveFromDetail(detail: RunDetail): Live {
   const steps = [...detail.metrics.map((m) => m.step), ...detail.samples.map((s) => s.step)];
+  const evals = detail.metrics.flatMap((m) => ('accuracy' in m ? [] : [{ step: m.step, train: m.train_loss, val: m.val_loss }]));
   return {
     status: detail.status,
     step: steps.length ? Math.max(...steps) : 0,
     maxSteps: detail.settings.train.max_steps,
-    losses: [],
-    evals: detail.metrics.flatMap((m) => ('accuracy' in m ? [] : [{ step: m.step, train: m.train_loss, val: m.val_loss }])),
+    // The loss of every step is only sent live; of a saved run the training loss of each check is known.
+    losses: evals.map((e) => ({ step: e.step, loss: e.train })),
+    evals,
     rewards: [],
     accuracy: detail.metrics.flatMap((m) => ('accuracy' in m ? [{ step: m.step, value: m.accuracy }] : [])),
     samples: detail.samples.map((s) => ({ step: s.step, text: s.text })),
@@ -140,7 +142,10 @@ export function formatDuration(seconds: number): string {
   return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
 }
 
-/** Default fine-tuning length: about three passes over the conversations, from 100 to 2000 steps. */
-export function finetuneSteps(conversations: number, batchSize: number): number {
-  return Math.min(2000, Math.max(100, Math.round((3 * conversations) / Math.max(1, batchSize))));
+/** The built-in everyday conversations: enough of them for bigger nudges and more steps. */
+export const EVERYDAY = { source: 'everyday-chat', lr: '6e-4', mostSteps: 4500 };
+
+/** Default fine-tuning length: about three passes over the conversations, from 100 to 2000 (or `most`) steps. */
+export function finetuneSteps(conversations: number, batchSize: number, most = 2000): number {
+  return Math.min(most, Math.max(100, Math.round((3 * conversations) / Math.max(1, batchSize))));
 }

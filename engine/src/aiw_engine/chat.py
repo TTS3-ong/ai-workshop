@@ -18,6 +18,7 @@ from pathlib import Path
 
 import torch
 
+from . import everyday
 from .data import ASSETS, DataError, _read_txt
 from .model import stream_tokens
 from .tokenizers import UNKNOWN, Tokenizer
@@ -28,7 +29,8 @@ END = "\n\n"
 IGNORE = -100
 
 BUILTIN_CHAT: dict[str, Path] = {"chat-basics": ASSETS / "chat_basics.jsonl"}
-CHAT_DATASET_NAMES = {"chat-basics": "Chat basics (built in)"}
+EVERYDAY = "everyday-chat"  # put together by everyday.py
+CHAT_DATASET_NAMES = {EVERYDAY: "Everyday chat and instructions (built in)", "chat-basics": "Chat basics (built in)"}
 # Names for files the app downloads into <data_dir>/chat
 CHAT_FILE_NAMES = {"dolly.jsonl": "Dolly 15k (instructions and answers)"}
 
@@ -87,6 +89,8 @@ def _conversation(obj: object) -> list[Message] | None:
 
 def load_conversations(source: str, data_dir: Path) -> list[list[Message]]:
     """Conversations from a built-in set (by key) or a .jsonl file in <data_dir>/chat."""
+    if source == EVERYDAY:
+        return everyday.conversations()
     path = BUILTIN_CHAT[source] if source in BUILTIN_CHAT else _chat_file(source, data_dir)
     convs = []
     for n, line in enumerate(_read_txt(path).splitlines(), start=1):
@@ -109,7 +113,7 @@ def list_chat_datasets(data_dir: Path) -> list[dict]:
     items = [
         {"key": k, "name": CHAT_DATASET_NAMES.get(k, k), "source": k,
          "conversations": len(load_conversations(k, data_dir)), "builtin": True}
-        for k in BUILTIN_CHAT
+        for k in CHAT_DATASET_NAMES
     ]
     folder = Path(data_dir) / "chat"
     if folder.is_dir():
@@ -133,6 +137,18 @@ def drop_unknown(text: str, tok: Tokenizer) -> tuple[str, int]:
         return text, 0
     kept = "".join(c for c in text if c in stoi and c != UNKNOWN)
     return kept, len(text) - len(kept)
+
+
+def readable(source: str, conversations: list[list[Message]], tok: Tokenizer, clean: dict | None = None) -> list[list[Message]]:
+    """The conversations a model learns from: of the everyday ones, those its tokenizer can write.
+
+    There are plenty of them, so one that would lose its digits or quotation marks is better left out.
+    """
+    stoi = getattr(tok, "stoi", None)
+    if source != EVERYDAY or getattr(tok, "kind", None) != "char" or stoi is None:
+        return conversations
+    kept = [c for c in conversations if all(ch in stoi for text, _ in render(c) for ch in clean_for_chat(text, clean))]
+    return kept or conversations
 
 
 class ChatExamples:
@@ -206,6 +222,28 @@ def chat_prompt(history: list[Message], message: str) -> str:
     return "".join(text for text, _ in render(conv)) + ASSISTANT
 
 
+def room_for_prompt(block_size: int, max_new_tokens: int) -> int:
+    """How many tokens of the conversation fit next to the reply: at least half of the context."""
+    return max(block_size - max_new_tokens, block_size // 2)
+
+
+def recent(history: list[Message], message: str, tok: Tokenizer, room: int) -> list[Message]:
+    """The newest part of the history that fits in `room` tokens together with `message`.
+
+    Whole exchanges only: in training every conversation started with a user's message,
+    so a prompt that starts in the middle of a sentence would confuse the model.
+    """
+    used = len(tok.encode(chat_prompt([], message)))
+    start = len(history)
+    for i in range(len(history) - 1, -1, -1):
+        used += len(tok.encode("".join(text for text, _ in render([{**history[i], "content": normalize(history[i]["content"])}]))))
+        if used > room:
+            break
+        if history[i]["role"] == "user":
+            start = i
+    return history[start:]
+
+
 def cut_reply(text: str) -> str:
     """The reply up to the first END, stripped."""
     return text.split(END, 1)[0].strip()
@@ -221,8 +259,7 @@ def write_reply(model, tok: Tokenizer, prompt: str, max_new_tokens: int, tempera
                 top_k: int | None, device: str) -> str:
     """Continue `prompt` one token at a time until the model writes END or the length limit."""
     prompt, _ = drop_unknown(prompt, tok)
-    room = max(model.block_size - max_new_tokens, model.block_size // 2)
-    start = fit_prompt(tok.encode(prompt), room) or [0]
+    start = fit_prompt(tok.encode(prompt), room_for_prompt(model.block_size, max_new_tokens)) or [0]
     idx = torch.tensor([start], dtype=torch.long, device=device)
     new: list[int] = []
     for token in stream_tokens(model, idx, max_new_tokens, temperature, top_k):

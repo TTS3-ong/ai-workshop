@@ -454,6 +454,10 @@ def test_finetune_defaults_follow_the_plan(client):
     t = child["settings"]["train"]
     # parent batch 4 (capped at 16); 150 conversations -> round(3 * 150 / 4) = 112
     assert t["learning_rate"] == 1e-4 and t["batch_size"] == 4 and t["max_steps"] == 112 and t["warmup_steps"] == 11
+    # The everyday conversations teach a new skill: longer, and with bigger nudges.
+    child = client.post(f"/runs/{parent}/finetune", json={"name": "e", "dataset": "everyday-chat"}).json()
+    t = child["settings"]["train"]
+    assert t["learning_rate"] == 6e-4 and t["max_steps"] == 4500 and t["warmup_steps"] == 100
 
 
 def test_finetune_trains_and_chats(client):
@@ -498,7 +502,7 @@ def test_chat_preview_counts_dropped_characters(client):
     assert {"text": "Yes.\n\n", "trained": True} in segments
     assert all(not s["trained"] for s in segments if s["text"].startswith("User: "))
     listed = client.get("/chat-datasets").json()
-    assert [d["key"] for d in listed] == ["chat-basics", "x"] and listed[0]["conversations"] == 150
+    assert [d["key"] for d in listed] == ["everyday-chat", "chat-basics", "x"] and listed[1]["conversations"] == 150
 
 
 def test_old_runs_count_as_pretraining(client):
@@ -840,9 +844,9 @@ def test_a_model_trains_on_several_texts_and_can_be_upgraded_and_shared(client, 
     assert client.post(f"/runs/{rid}/generate", json=GEN).status_code == 200
     up = client.post(f"/runs/{rid}/upgrade", json={"name": "v2", "preset": "small"})
     assert up.status_code == 200 and up.json()["settings"]["source"] == source
-    # Reward learning needs a model that learned only sums.
+    # Sums are among its texts, so it can practise them.
     p = client.post(f"/runs/{rid}/practice", json={"name": "p"})
-    assert p.status_code == 400 and "arithmetic dataset" in p.json()["error"]
+    assert p.status_code == 200 and p.json()["settings"]["source"] == source
     path = str(tmp_path / "several.aiw")
     assert client.post(f"/runs/{rid}/export", json={"path": path}).status_code == 200
     shared = client.post("/runs/import", json={"path": path})

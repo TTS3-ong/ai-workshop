@@ -169,7 +169,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
       const lastEval = Math.max(-1, ...s.evals.map((x) => x.step));
       const lastSample = Math.max(-1, ...s.samples.map((x) => x.step));
       for (const e of buffer) {
-        if (e.type === 'eval' && Number(e.step) <= lastEval) continue;
+        if ((e.type === 'eval' || e.type === 'step') && Number(e.step) <= lastEval) continue;
         if (e.type === 'sample' && Number(e.step) <= lastSample) continue;
         s = reduceLive(s, e);
       }

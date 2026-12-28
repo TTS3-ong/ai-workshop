@@ -163,3 +163,64 @@ def test_conversations_are_cleaned_like_the_models_text():
     assert ChatExamples(conv, tok, 64, clean=clean).dropped_chars == 0
     assert clean_for_chat("User: Hi  there\n\nAssistant: ", clean) == "user: hi  there\n\nassistant: "
     assert clean_for_chat("Mixed Case", None) == "Mixed Case"
+
+
+# --- everyday chat and instructions ---------------------------------------------
+def test_everyday_conversations_are_always_the_same_and_well_formed(tmp_path):
+    from aiw_engine import everyday
+
+    convs = load_conversations("everyday-chat", tmp_path)
+    everyday.conversations.cache_clear()
+    assert everyday.conversations() == convs and len(convs) == everyday.CONVERSATIONS
+    assert len({json.dumps(c) for c in convs}) > 0.8 * len(convs)
+    for c in convs:
+        assert [m["role"] for m in c] == ["user", "assistant"] * (len(c) // 2)
+        for m in c:
+            assert m["content"] == normalize(m["content"]) != "" and m["content"].isascii() and "{" not in m["content"]
+    # Nearly all fit in the context of a Medium model that reads letters.
+    long = sum(len("".join(t for t, _ in render(c))) > 512 for c in convs)
+    assert long < 0.01 * len(convs)
+
+
+def test_everyday_answers_are_right():
+    import random
+    import re
+
+    from aiw_engine import everyday
+
+    r = random.Random(1)
+    for _ in range(300):
+        q, says = everyday.add(r)[0]
+        x, y = map(int, re.findall(r"\d+", q))
+        assert says.endswith(f" is {x - y if 'minus' in q else x + y}.")
+        for q, says in everyday.is_it(r):
+            if says.startswith("Yes"):
+                assert q[3:-1].split(" ", 1)[0].lower() in says.lower()
+        q, says = everyday.bigger(r)[0]
+        if says.count(" than "):
+            assert ("bigger" in q) == ("bigger" in says)
+
+
+def test_everyday_conversations_the_tokenizer_cannot_write_are_left_out(tmp_path):
+    from aiw_engine.chat import readable
+
+    convs = load_conversations("everyday-chat", tmp_path)
+    shakespeare = CharTokenizer.train(load_text("shakespeare"))  # knows no digits but 3
+    kept = readable("everyday-chat", convs, shakespeare)
+    assert 10_000 < len(kept) < len(convs)
+    assert ChatExamples(kept[:2000], shakespeare, 256).dropped_chars == 0
+    nothing = CharTokenizer.train("xyz")
+    assert readable("everyday-chat", convs, nothing) == convs
+    assert readable("mine.jsonl", convs, shakespeare) == convs
+
+
+def test_a_long_chat_keeps_whole_messages():
+    from aiw_engine.chat import recent
+
+    tok = CharTokenizer.train("User: Assistant: abcdefghij\n")
+    history = [{"role": role, "content": c * 20} for c in "abcd" for role in ("user", "assistant")]
+    whole = len(chat_prompt(history, "e"))
+    assert recent(history, "e", tok, whole) == history
+    assert recent(history, "e", tok, whole - 1) == history[2:]
+    assert recent(history, "e", tok, len(chat_prompt(history[6:], "e"))) == history[6:]
+    assert recent(history, "e" * 500, tok, 100) == []
