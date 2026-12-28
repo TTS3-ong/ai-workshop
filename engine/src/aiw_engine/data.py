@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,8 +19,23 @@ ASSETS = Path(__file__).parent / "assets"
 
 BUILTIN_DATASETS: dict[str, Path] = {
     "shakespeare": ASSETS / "tinyshakespeare.txt",
+    # Books whose copyright has ended, from Project Gutenberg (by way of the NLTK book collection).
+    "alice": ASSETS / "alice.txt",
+    "parents-assistant": ASSETS / "parents-assistant.txt",
+    "father-brown": ASSETS / "father-brown.txt",
+    "austen": ASSETS / "austen.txt",
+    "moby-dick": ASSETS / "moby-dick.txt",
+    "leaves-of-grass": ASSETS / "leaves-of-grass.txt",
 }
-DATASET_NAMES = {"shakespeare": "Tiny Shakespeare"}
+DATASET_NAMES = {
+    "shakespeare": "Tiny Shakespeare",
+    "alice": "Alice in Wonderland",
+    "parents-assistant": "Children's stories (Edgeworth)",
+    "father-brown": "Father Brown detective stories",
+    "austen": "Three novels by Jane Austen",
+    "moby-dick": "Moby-Dick",
+    "leaves-of-grass": "Leaves of Grass (poems)",
+}
 
 
 class DataError(Exception):
@@ -111,20 +127,25 @@ def encode_array(text: str, tok: Tokenizer) -> np.ndarray:
 
 
 def prepare(
-    text: str, tok: Tokenizer, block_size: int, val_fraction: float = 0.1
+    texts: str | Sequence[str], tok: Tokenizer, block_size: int, val_fraction: float = 0.1
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Tokenize the text and split it into training and validation parts.
+    """Tokenize the text (or texts) and split it into training and validation parts.
 
     The validation part is never trained on; it shows whether the model really
-    learned the language or just memorized its training text.
+    learned the language or just memorized its training text. It is the end of
+    every text, so each one is checked and not just the last.
     """
-    ids = encode_array(text, tok)
-    n_val = int(len(ids) * val_fraction)
-    train, val = ids[: len(ids) - n_val], ids[len(ids) - n_val :]
+    trains, vals = [], []
+    for text in [texts] if isinstance(texts, str) else texts:
+        ids = encode_array(text, tok)
+        cut = len(ids) - int(len(ids) * val_fraction)
+        trains.append(ids[:cut])
+        vals.append(ids[cut:])
+    train, val = np.concatenate(trains), np.concatenate(vals)
     need = block_size + 1
     if len(train) <= need or len(val) <= need:
         raise DataError(
-            f"The text is too short: it has {len(ids)} tokens, but this model needs at least "
+            f"The text is too short: it has {len(train) + len(val)} tokens, but this model needs at least "
             f"{int(need / val_fraction) + need} tokens (context length {block_size}). "
             "Add more text or choose a smaller context length."
         )

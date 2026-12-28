@@ -57,9 +57,9 @@ def test_datasets_lists_builtin_with_name(client):
 
 def test_dataset_preview_cleaned(client):
     r = client.post("/datasets/preview", json={"source": "shakespeare", "clean": {"lowercase": True}}).json()
-    assert r["preview"].startswith("first citizen")
+    assert r["previews"][0]["text"].startswith("first citizen")
     assert r["chars"] > 1_000_000 and r["lines"] > 1000 and r["distinct_chars"] > 20 and r["size_bytes"] >= r["chars"]
-    assert len(r["preview"]) == 1000
+    assert len(r["previews"][0]["text"]) == 1000
 
 
 def test_dataset_preview_bad_utf8_is_400(client, tmp_path):
@@ -353,10 +353,13 @@ def test_stale_running_status_becomes_paused_on_restart(tmp_path):
 def test_closing_the_app_saves_progress(tmp_path):
     # Review #10c: a normal shutdown stops training through the checkpointing stop path.
     with TestClient(create_app(tmp_path), base_url=BASE) as c:
-        rid = c.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4})).json()["id"]
+        train = {"max_steps": 100000, "batch_size": 4, "eval_every": 2, "eval_batches": 1}
+        rid = c.post("/runs", json=run_body(train=train)).json()["id"]
         c.post(f"/runs/{rid}/start")
-        wait_status(c, rid, "running")
-        time.sleep(0.5)
+        deadline = time.time() + 60
+        while not any(m["step"] > 0 for m in c.get(f"/runs/{rid}").json()["metrics"]):  # it has learned something
+            assert time.time() < deadline
+            time.sleep(0.05)
     from aiw_engine.runs import RunStore
 
     run = RunStore(tmp_path / "runs").get(rid)
@@ -550,9 +553,10 @@ def tiny_model_files(tmp_path_factory):
 
 
 @pytest.fixture
-def open_client(tmp_path, tiny_model_files):
+def open_client(tmp_path, tiny_model_files, monkeypatch):
     import shutil
 
+    monkeypatch.setenv("AIW_TEST_RAM_BYTES", str(16 * 1024**3))  # the card must fit on a small test machine too
     shutil.copytree(tiny_model_files, tmp_path / "models" / "smollm2-135m")
     with TestClient(create_app(tmp_path), base_url=BASE) as c:
         yield c
@@ -785,3 +789,73 @@ def test_a_new_run_starts_with_the_ids_made_when_it_was_created(client, monkeypa
     client.post(f"/runs/{rid}/start")
     wait_status(client, rid, "finished")
     assert len(calls) == 3
+
+
+def test_the_next_run_can_start_as_soon_as_one_shows_finished(client, monkeypatch):
+    # "Finished" shows a moment before the training thread has freed its memory.
+    import aiw_engine.api as api
+
+    monkeypatch.setattr(api, "release_device_memory", lambda: time.sleep(1))
+    first, second, third = (
+        client.post("/runs", json=run_body(train={"max_steps": 2, "batch_size": 4})).json()["id"] for _ in range(3)
+    )
+    assert client.post(f"/runs/{first}/start").status_code == 200
+    wait_status(client, first, "finished")
+    assert client.post(f"/runs/{second}/start").status_code == 200
+    wait_status(client, second, "finished")
+    assert client.post(f"/runs/{third}/start").status_code == 200
+
+
+def test_a_started_run_shows_running_at_once_and_blocks_others(client):
+    a, b = (client.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4})).json()["id"] for _ in range(2))
+    assert client.post(f"/runs/{a}/start").status_code == 200
+    assert client.get(f"/runs/{a}").json()["status"] == "running"
+    began = time.time()
+    assert client.post(f"/runs/{b}/start").status_code == 409
+    assert time.time() - began < 5
+
+
+def test_several_texts_are_previewed_and_cut_together(client):
+    source = ["shakespeare", "moby-dick"]
+    r = client.post("/datasets/preview", json={"source": source}).json()
+    assert [p["source"] for p in r["previews"]] == source
+    assert "First Citizen" in r["previews"][0]["text"] and "ETYMOLOGY" in r["previews"][1]["text"]
+    alone = [client.post("/datasets/preview", json={"source": s}).json()["chars"] for s in source]
+    assert r["chars"] == sum(alone) + 1  # and one line break between them
+    tok = {"source": source, "kind": "char", "text": "Call me 7"}
+    assert "7" in client.post("/tokenizer/preview", json=tok).json()["tokens"]  # only Moby-Dick has digits like this
+
+
+def test_a_model_trains_on_several_texts_and_can_be_upgraded_and_shared(client, tmp_path):
+    own = tmp_path / "own.txt"
+    own.write_text("zebra crossing. " * 200, encoding="utf-8")
+    source = ["shakespeare", str(own), "arithmetic"]
+    r = client.post("/runs", json=run_body(source=source, train={"max_steps": 3, "batch_size": 4}))
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+    assert r.json()["settings"]["source"] == source
+    client.app.state.prepared.clear()  # as after a restart: the texts are read again
+    assert client.post(f"/runs/{rid}/start").status_code == 200
+    wait_status(client, rid, "finished")
+    assert client.post(f"/runs/{rid}/generate", json=GEN).status_code == 200
+    up = client.post(f"/runs/{rid}/upgrade", json={"name": "v2", "preset": "small"})
+    assert up.status_code == 200 and up.json()["settings"]["source"] == source
+    # Reward learning needs a model that learned only sums.
+    p = client.post(f"/runs/{rid}/practice", json={"name": "p"})
+    assert p.status_code == 400 and "arithmetic dataset" in p.json()["error"]
+    path = str(tmp_path / "several.aiw")
+    assert client.post(f"/runs/{rid}/export", json={"path": path}).status_code == 200
+    shared = client.post("/runs/import", json={"path": path})
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["settings"]["source"] == ["shakespeare", "own.txt", "arithmetic"]  # no folders of this computer
+
+
+def test_a_list_with_one_text_is_that_text(client):
+    r = client.post("/runs", json=run_body(source=["shakespeare", "shakespeare"])).json()
+    assert r["settings"]["source"] == "shakespeare"
+    assert client.post("/runs", json=run_body(source=[])).status_code in (400, 422)
+
+
+def test_a_missing_text_among_several_is_named(client):
+    r = client.post("/datasets/preview", json={"source": ["shakespeare", "/nope/gone.txt"]})
+    assert r.status_code == 400 and "/nope/gone.txt" in r.json()["error"]

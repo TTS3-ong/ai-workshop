@@ -3,12 +3,12 @@ import { DOWNLOADABLE } from '../../shared/catalog';
 import type { DatasetEvent } from '../../shared/types';
 import { formatBytes } from '../format';
 import { reload, useEngine, useLast } from '../engine-cache';
-import { withData, type CleanChoice } from './draft';
+import { sourceOf, withData, type CleanChoice, type TextChoice } from './draft';
 import { StepFrame } from './StepFrame';
 import { useDraft, useGoTo } from './context';
 
 interface Dataset { key: string; name: string; source: string; size_bytes: number; builtin: boolean }
-interface Preview { chars: number; lines: number; distinct_chars: number; size_bytes: number; preview: string }
+interface Preview { chars: number; lines: number; distinct_chars: number; size_bytes: number; previews: { source: string; text: string }[] }
 type Download = { phase: 'running'; received: number; total: number | null } | { phase: 'error'; message: string };
 
 const CLEANING: { key: keyof CleanChoice; label: string; note: string }[] = [
@@ -41,9 +41,10 @@ const learn = (
   <>
     <p>A language model learns only from the text you give it. It picks up the spelling, the words and the style of that text, and nothing else.</p>
     <p>Shakespeare in, Shakespeare out. More text usually gives a better model, but training takes longer.</p>
+    <p>You can choose several texts. The model then learns from all of them mixed together, and a long text counts for more than a short one.</p>
     <SplitDiagram />
     <p>
-      Before training, the text is split. The model trains on the first 90 %. The last 10 % is kept aside as <em>validation</em> text: the model
+      Before training, the text is split. The model trains on the first 90 %. The last 10 % of each text is kept aside as <em>validation</em> text: the model
       never trains on it, so its score there shows whether it learned the language or just memorised its training text.
     </p>
   </>
@@ -52,14 +53,16 @@ const learn = (
 export function DataStep() {
   const [draft, setDraft] = useDraft();
   const goTo = useGoTo();
-  const datasets = useEngine<Dataset[]>('/datasets', '').data ?? [];
-  const [choice, setChoice] = useState(draft.data);
+  const datasets = useEngine<Dataset[]>('/datasets', '').data;
+  /** The ticked texts, and every text of the user's own that was added on this visit. */
+  const [chosen, setChosen] = useState<TextChoice[]>(draft.data ?? []);
+  const [added, setAdded] = useState<TextChoice[]>(draft.data ?? []);
   const [clean, setClean] = useState<CleanChoice>(draft.clean);
   const [downloads, setDownloads] = useState<Record<string, Download>>({});
   const { data: preview, error } = useEngine<Preview>(
-    choice ? '/datasets/preview' : null,
+    chosen.length ? '/datasets/preview' : null,
     'The text could not be read.',
-    choice ? { source: choice.source, clean } : undefined,
+    chosen.length ? { source: sourceOf(chosen), clean } : undefined,
   );
   // The text shown before stays until the new one is there.
   const shown = useLast(preview);
@@ -82,8 +85,23 @@ export function DataStep() {
   const named = (d: Dataset) => DOWNLOADABLE.find((x) => x.key === d.key && !d.builtin)?.name ?? d.name;
   const chooseOwn = async (kind: 'file' | 'folder') => {
     const path = await window.aiw.chooseTextSource(kind);
-    if (path) setChoice({ name: path.split(/[\\/]/).pop() || path, source: path });
+    if (!path) return;
+    const text = { name: path.split(/[\\/]/).pop() || path, source: path };
+    const without = (texts: TextChoice[]) => texts.filter((t) => t.source !== path);
+    setAdded((a) => [...without(a), text]);
+    setChosen((c) => [...without(c), text]);
   };
+  const own = datasets ? added.filter((t) => !datasets.some((d) => d.source === t.source)) : [];
+  const rows = [
+    ...(datasets ?? []).map((d) => ({ name: named(d), source: d.source, note: formatBytes(d.size_bytes), path: undefined })),
+    ...own.map((t) => ({ ...t, note: 'Your own text', path: t.source })),
+  ];
+  /** In the order of the list, so ticking a text off and on again changes nothing. */
+  const toggle = (source: string) => {
+    const on = (r: TextChoice) => (r.source === source) !== chosen.some((c) => c.source === r.source);
+    setChosen(rows.filter(on).map(({ name, source }) => ({ name, source })));
+  };
+  const nameOf = (source: string) => rows.find((r) => r.source === source)?.name ?? source;
   const startDownload = (key: string) => {
     setDownloads((d) => ({ ...d, [key]: { phase: 'running', received: 0, total: null } }));
     void window.aiw.downloadDataset(key);
@@ -93,9 +111,9 @@ export function DataStep() {
     <button
       className="primary"
       data-tour="next"
-      disabled={!choice || !preview}
+      disabled={!chosen.length || !preview}
       onClick={() => {
-        setDraft(withData(draft, choice, clean));
+        setDraft(withData(draft, chosen, clean));
         goTo('tokenizer');
       }}
     >
@@ -108,24 +126,23 @@ export function DataStep() {
       <div className="split">
         <div className="tools">
           <section className="group">
-            <h3>Choose the text to learn from</h3>
-            <div className="choices listed" role="radiogroup" aria-label="Datasets">
-              {datasets.map((d) => (
-                <button
-                  key={d.source}
-                  role="radio"
-                  aria-checked={choice?.source === d.source}
+            <h3>Choose one or more texts to learn from</h3>
+            <div className="choices listed" role="group" aria-label="Datasets">
+              {rows.map((r) => (
+                <label
+                  key={r.source}
                   className="choice"
-                  data-tour={d.key === 'shakespeare' ? 'shakespeare' : undefined}
-                  onClick={() => setChoice({ name: named(d), source: d.source })}
+                  title={r.path}
+                  data-tour={r.source === 'shakespeare' ? 'shakespeare' : undefined}
                 >
-                  <span className="choice-name">{named(d)}</span> <span className="muted small">{formatBytes(d.size_bytes)}</span>
-                </button>
+                  <input type="checkbox" checked={chosen.some((c) => c.source === r.source)} onChange={() => toggle(r.source)} />
+                  <span className="choice-name">{r.name}</span> <span className="muted small">{r.note}</span>
+                </label>
               ))}
             </div>
           </section>
 
-          {DOWNLOADABLE.filter((x) => x.folder === 'datasets' && !datasets.some((d) => !d.builtin && d.key === x.key)).map((x) => {
+          {DOWNLOADABLE.filter((x) => x.folder === 'datasets' && !datasets?.some((d) => !d.builtin && d.key === x.key)).map((x) => {
             const dl = downloads[x.key];
             return (
               <section className="group" key={x.key}>
@@ -155,11 +172,10 @@ export function DataStep() {
             <div className="row-actions">
               <button onClick={() => void chooseOwn('file')}>Choose a text file…</button>
               <button onClick={() => void chooseOwn('folder')}>Choose a folder…</button>
-              {choice && !datasets.some((d) => d.source === choice.source) && <span className="muted small path-text">{choice.source}</span>}
             </div>
           </section>
 
-          {choice && (
+          {chosen.length > 0 && (
             <section className="group">
               <h3>Cleaning</h3>
               <div className="checks">
@@ -181,16 +197,27 @@ export function DataStep() {
           <h3>What the model will read</h3>
           {error ? (
             <p className="error-text">{error}</p>
-          ) : choice && shown ? (
+          ) : chosen.length > 0 && shown ? (
             <div className="paper sheet-of-text" aria-busy={!preview}>
               <p className="muted small">
                 {shown.chars.toLocaleString('en')} characters, {shown.lines.toLocaleString('en')} lines,{' '}
                 {shown.distinct_chars} different characters ({formatBytes(shown.size_bytes)})
               </p>
-              <pre className="preview" aria-label="Preview">{shown.preview}</pre>
+              {shown.previews.length === 1 ? (
+                <pre className="preview" aria-label="Preview">{shown.previews[0].text}</pre>
+              ) : (
+                <ol className="previews" aria-label="Preview">
+                  {shown.previews.map((p) => (
+                    <li key={p.source}>
+                      <p className="muted small">{nameOf(p.source)}</p>
+                      <pre className="preview">{p.text}</pre>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           ) : (
-            <div className="paper sheet-of-text">{choice && <p className="muted small">Reading the text…</p>}</div>
+            <div className="paper sheet-of-text">{chosen.length > 0 && <p className="muted small">Reading the text…</p>}</div>
           )}
         </section>
       </div>

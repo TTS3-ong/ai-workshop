@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type ElectronApplication } from '@playwright/test';
 import { createConnection } from 'node:net';
 import { ENGINE_PYTHON, fromMenu, launchApp, workshopShown } from './launch';
 
@@ -15,6 +15,20 @@ async function readyApp() {
   await workshopShown(started.launcher);
   const port: number = await started.launcher.evaluate(async () => (await (window as any).aiw.getLauncherState()).engine.port);
   return { ...started, port };
+}
+
+/**
+ * Run the click that quits the app and wait until the app has ended by itself. The app can be gone before
+ * Playwright hears that its click arrived; only that error is expected here.
+ */
+async function quitsBy(app: ElectronApplication, click: () => Promise<void>) {
+  const process = app.process();
+  const closed = app.waitForEvent('close');
+  await click().catch((err: Error) => {
+    if (!err.message.includes('has been closed')) throw err;
+  });
+  await closed;
+  await expect.poll(() => process.exitCode).toBe(0);
 }
 
 test('closing the window keeps the app and the engine running; the tray icon brings it back', async () => {
@@ -34,16 +48,12 @@ test('closing the window keeps the app and the engine running; the tray icon bri
 
 test('"Quit AI Workshop" in the menu closes the app and stops the engine', async () => {
   const { app, launcher, port } = await readyApp();
-  const closed = app.waitForEvent('close');
-  await fromMenu(launcher, 'Quit AI Workshop');
-  await closed;
+  await quitsBy(app, () => fromMenu(launcher, 'Quit AI Workshop'));
   expect(await portRefuses(port)).toBe(true);
 });
 
 test('"Quit AI Workshop" works on the setup screen too', async () => {
   const { app, launcher } = await launchApp();
   await expect(launcher.getByText('First-time setup')).toBeVisible({ timeout: 30_000 });
-  const closed = app.waitForEvent('close');
-  await launcher.getByRole('button', { name: 'Quit AI Workshop' }).click();
-  await closed;
+  await quitsBy(app, () => launcher.getByRole('button', { name: 'Quit AI Workshop' }).click());
 });

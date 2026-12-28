@@ -7,7 +7,7 @@ import { FinetuneStep } from './FinetuneStep';
 import { GenerateStep } from './GenerateStep';
 import { ModelStep } from './ModelStep';
 import { PracticeStep } from './PracticeStep';
-import { initialDraft, stepStatus, type Draft, type StepKey } from './draft';
+import { initialDraft, stepStatus, textNames, type Draft, type StepKey } from './draft';
 import { RunsView } from './RunsView';
 import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
@@ -37,7 +37,7 @@ const PATH: { key: StepKey; title: string }[] = [
 function choiceOf(key: StepKey, d: Draft): string | null {
   switch (key) {
     case 'data':
-      return d.data?.name ?? null;
+      return d.data && textNames(d.data.map((t) => t.name));
     case 'tokenizer':
       return d.tokenizer ? (d.tokenizer.kind === 'char' ? 'Characters' : `Word pieces, ${d.tokenizer.actualVocab}`) : null;
     case 'model':

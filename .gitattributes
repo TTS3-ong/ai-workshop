@@ -1,0 +1,2 @@
+# The texts models learn from must be the same on every system: no line-ending conversion on Windows.
+engine/src/aiw_engine/assets/* -text

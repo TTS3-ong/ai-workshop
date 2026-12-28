@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from aiw_engine.data import CleanOptions, DataError, clean_text, get_batch, list_datasets, load_text, prepare
+from aiw_engine.data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, get_batch, list_datasets, load_text, prepare
 from aiw_engine.tokenizers import CharTokenizer
 
 
@@ -72,12 +72,36 @@ def test_builtin_arithmetic_datasets_load():
     assert "Answer" in load_text("arithmetic-steps").splitlines()[0]
 
 
-def test_arithmetic_datasets_are_listed_after_shakespeare(tmp_path):
+def test_builtin_texts_are_listed_shakespeare_first_and_arithmetic_last(tmp_path):
     items = list_datasets(tmp_path)
-    assert [d["key"] for d in items[:3]] == ["shakespeare", "arithmetic", "arithmetic-steps"]
-    assert [d["name"] for d in items[1:3]] == ["Arithmetic (addition)", "Arithmetic with worked steps"]
-    assert all(d["builtin"] and d["source"] == d["key"] for d in items[1:3])
-    assert items[1]["size_bytes"] == len(load_text("arithmetic").encode())
+    assert [d["key"] for d in items] == [
+        "shakespeare", "alice", "parents-assistant", "father-brown", "austen", "moby-dick", "leaves-of-grass",
+        "arithmetic", "arithmetic-steps",
+    ]
+    assert [d["name"] for d in items[-2:]] == ["Arithmetic (addition)", "Arithmetic with worked steps"]
+    assert all(d["builtin"] and d["source"] == d["key"] and d["name"] != d["key"] for d in items)
+    assert all(d["size_bytes"] == len(load_text(d["key"]).encode()) for d in items)
+
+
+@pytest.mark.parametrize("key", [k for k in BUILTIN_DATASETS if k != "shakespeare"])
+def test_builtin_books_are_plain_text_without_licence_pages(key):
+    text = load_text(key)
+    assert len(text) > 100_000 and text.isascii()
+    assert "\r" not in text and "gutenberg" not in text.lower()
+
+
+def test_every_text_gives_its_end_to_validation():
+    texts = ["a" * 1000, "b" * 3000]
+    tok = CharTokenizer.train("".join(texts))
+    train, val = prepare(texts, tok, block_size=16)
+    assert tok.decode(train.tolist()) == "a" * 900 + "b" * 2700
+    assert tok.decode(val.tolist()) == "a" * 100 + "b" * 300
+
+
+def test_short_texts_count_together():
+    tok = CharTokenizer.train("abc")
+    train, val = prepare(["abc" * 20] * 20, tok, block_size=64)
+    assert len(train) == 1080 and len(val) == 120
 
 
 def test_list_datasets_includes_downloads_not_parts(tmp_path):

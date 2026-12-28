@@ -18,8 +18,25 @@ export type ModelChoice =
       suggestedSteps: number;
     };
 
+/** A text to learn from: a built-in or downloaded one, or the user's own file or folder. */
+export interface TextChoice {
+  name: string;
+  source: string;
+}
+
+/** What the engine calls the chosen texts: one text by itself, several as a list. */
+export type TextSource = string | string[];
+export const sourceOf = (texts: TextChoice[]): TextSource => (texts.length === 1 ? texts[0].source : texts.map((t) => t.source));
+
+/** The names of several texts in a few words: "A", "A and B", "A and 2 more". */
+export function textNames(names: string[]): string {
+  if (names.length <= 2) return names.join(' and ');
+  return `${names[0]} and ${names.length - 1} more`;
+}
+
 export interface Draft {
-  data: { name: string; source: string } | null;
+  /** One or more texts; null until they are chosen. */
+  data: TextChoice[] | null;
   clean: CleanChoice;
   tokenizer: { kind: 'char' | 'bpe'; vocabSize: number | null; actualVocab: number } | null;
   model: ModelChoice | null;
@@ -64,7 +81,8 @@ const sameClean = (a: CleanChoice, b: CleanChoice) =>
 
 /** New data (or other cleaning) makes the tokenizer and model choices stale. */
 export function withData(d: Draft, data: Draft['data'], clean: CleanChoice): Draft {
-  const same = d.data?.source === data?.source && sameClean(d.clean, clean);
+  const sources = (texts: Draft['data']) => JSON.stringify(texts?.map((t) => t.source));
+  const same = sources(d.data) === sources(data) && sameClean(d.clean, clean);
   return same ? { ...d, data, clean } : { ...d, data, clean, tokenizer: null, model: null };
 }
 

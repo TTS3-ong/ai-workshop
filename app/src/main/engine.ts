@@ -76,10 +76,17 @@ export class EngineProcess {
       '--gpu-memory-percent', String(this.opts.gpuMemoryPercent)];
     if (this.opts.cpuThreads !== null) args.push('--cpu-threads', String(this.opts.cpuThreads));
 
-    const child = spawn(this.opts.python, args, {
-      env: { ...process.env, AIW_ENGINE_TOKEN: this.token, PYTHONUNBUFFERED: '1' },
-      windowsHide: true,
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(this.opts.python, args, {
+        env: { ...process.env, AIW_ENGINE_TOKEN: this.token, PYTHONUNBUFFERED: '1' },
+        windowsHide: true,
+      });
+    } catch (err) {
+      // Windows refuses a damaged python.exe right here, not with an 'error' event.
+      this.crashed(`The engine could not be started: ${(err as Error).message}`);
+      return this.state;
+    }
     this.child = child;
     const onData = (chunk: Buffer) => {
       for (const line of chunk.toString('utf8').split(/\r?\n/)) if (line) this.log.push(line);
@@ -87,7 +94,7 @@ export class EngineProcess {
     };
     child.stdout?.on('data', onData);
     child.stderr?.on('data', onData);
-    this.exited = new Promise((resolve) => {
+    const exited = new Promise<void>((resolve) => {
       child.on('error', (err) => {
         this.log.push(`Could not start the engine: ${err.message}`);
       });
@@ -99,10 +106,14 @@ export class EngineProcess {
         resolve();
       });
     });
+    this.exited = exited;
 
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 60_000);
     while (Date.now() < deadline) {
-      if (this.child !== child || this.stopping) return this.state; // exited or stopped during start
+      if (this.child !== child || this.stopping) {
+        await exited; // exited or stopped during start; the state is final once the process has ended
+        return this.state;
+      }
       try {
         const r = await fetch(this.url('/health'), { headers: { 'X-AIW-Token': this.token } });
         if (r.ok && !this.stopping) {

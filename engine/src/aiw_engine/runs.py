@@ -16,7 +16,7 @@ import os
 import secrets
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import torch
@@ -26,13 +26,12 @@ RETRY_DELAY = 0.1  # seconds; doubled on each retry
 RETRIES = 6
 
 
-def _replace(tmp: Path, path: Path) -> None:
-    """os.replace, retried: on Windows it fails while another program
-    (our own reader, an antivirus scanner) briefly has the file open."""
+def _retried(action):
+    """The action's result, retried: on Windows a file can't be opened, replaced or deleted
+    while another program (our own reader or writer, an antivirus scanner) briefly uses it."""
     for attempt in range(RETRIES):
         try:
-            os.replace(tmp, path)
-            return
+            return action()
         except PermissionError:
             if attempt == RETRIES - 1:
                 raise
@@ -44,7 +43,7 @@ def _write_atomic(path: Path, write) -> None:
     tmp = path.with_name(path.name + ".tmp")
     try:
         write(tmp)
-        _replace(tmp, path)
+        _retried(lambda: os.replace(tmp, path))
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -53,7 +52,7 @@ def _write_atomic(path: Path, write) -> None:
 class Run:
     def __init__(self, dir: Path):
         self.dir = Path(dir)
-        meta = json.loads((self.dir / "run.json").read_text(encoding="utf-8"))
+        meta = json.loads(_retried(lambda: (self.dir / "run.json").read_text(encoding="utf-8")))
         self.id: str = meta["id"]
         self.name: str = meta["name"]
         self.settings: dict = meta["settings"]
@@ -93,14 +92,14 @@ class Run:
 
     # --- curves and samples -----------------------------------------------
     def _append(self, file: str, rec: dict) -> None:
-        with open(self.dir / file, "a", encoding="utf-8") as f:
+        with _retried(lambda: open(self.dir / file, "a", encoding="utf-8")) as f:
             f.write(json.dumps(rec) + "\n")
 
     def _read(self, file: str) -> list[dict]:
         path = self.dir / file
         if not path.exists():
             return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [json.loads(line) for line in _retried(lambda: path.read_text(encoding="utf-8")).splitlines() if line.strip()]
 
     def append_metric(self, rec: dict) -> None:
         self._append("metrics.jsonl", rec)
@@ -138,7 +137,7 @@ class Run:
             return None
         # Read the bytes in one go, so the file is open only briefly (on Windows an
         # open file blocks the trainer from replacing it).
-        data = self.checkpoint_path.read_bytes()
+        data = _retried(self.checkpoint_path.read_bytes)
         # weights_only=False: these files are written by this app only.
         return torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
 
@@ -147,16 +146,21 @@ class Run:
 
         The optimizer state, several times the model's size, stays on disk.
         """
-        return torch.load(self.checkpoint_path, map_location="cpu", weights_only=False, mmap=True)
+        return _retried(lambda: torch.load(self.checkpoint_path, map_location="cpu", weights_only=False, mmap=True))
 
 
 class RunStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._newest: datetime | None = None
 
     def create(self, name: str, settings: dict) -> Run:
         now = datetime.now()
+        # Windows' clock moves in steps: two runs made within one step still need an order.
+        if self._newest is not None and timedelta(0) <= self._newest - now < timedelta(seconds=1):
+            now = self._newest + timedelta(microseconds=1)
+        self._newest = now
         run_id = f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
         d = self.root / run_id
         d.mkdir()
@@ -172,21 +176,14 @@ class RunStore:
 
     def get(self, run_id: str) -> Run:
         d = self.root / run_id
-        if "/" in run_id or "\\" in run_id or not (d / "run.json").is_file():
+        if "/" in run_id or "\\" in run_id or not _retried((d / "run.json").is_file):
             raise KeyError(run_id)
         return Run(d)
 
     def delete(self, run_id: str) -> None:
-        """Remove a run and all its files, retried like _replace (Windows briefly locks open files)."""
+        """Remove a run and all its files."""
         d = self.get(run_id).dir
-        for attempt in range(RETRIES):
-            try:
-                shutil.rmtree(d)
-                return
-            except PermissionError:
-                if attempt == RETRIES - 1:
-                    raise
-                time.sleep(RETRY_DELAY * 2**attempt)
+        _retried(lambda: shutil.rmtree(d))
 
     def list(self) -> list[Run]:
         runs = [Run(p.parent) for p in self.root.glob("*/run.json")]

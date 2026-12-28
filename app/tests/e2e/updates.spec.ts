@@ -37,7 +37,19 @@ async function installFakeUpdater(app: ElectronApplication, opts: { version: str
   }, opts);
 }
 
+test('on macOS a newer version is fetched from the download page', async () => {
+  test.skip(process.platform !== 'darwin', 'the other systems install updates themselves');
+  const { app, launcher } = await launchApp();
+  await installFakeUpdater(app, { version: NEWER });
+  await launcher.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(launcher.getByText(`Version ${NEWER} is available. You have ${CURRENT}.`)).toBeVisible();
+  await expect(launcher.getByRole('button', { name: 'Open the download page' })).toBeVisible();
+  await expect(launcher.getByRole('button', { name: 'Download and install' })).toHaveCount(0);
+  await app.close();
+});
+
 test('a newer version is downloaded and installed after the engine has stopped', async () => {
+  test.skip(process.platform === 'darwin', 'on macOS the app opens the download page instead');
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
   await workshopShown(launcher);
   await installFakeUpdater(app, { version: NEWER });

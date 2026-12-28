@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { appPaths, repoRootFromMain } from '../../src/main/paths';
 import { defaultSettings, loadSettings, saveSettings, validateSettings } from '../../src/main/settings';
@@ -100,6 +100,6 @@ describe('appPaths', () => {
 
 describe('repoRootFromMain', () => {
   test('finds the repository from the built main-process folder, however the app was started', () => {
-    expect(repoRootFromMain(join('/x', 'app', 'out', 'main'))).toBe(join('/x'));
+    expect(repoRootFromMain(join('/x', 'app', 'out', 'main'))).toBe(resolve('/x'));
   });
 });

@@ -10,7 +10,7 @@ test('the first start walks through the first model, from the data to writing', 
 
   await at('Pick the text');
   await expect(tour.getByText('Step 1 of 6')).toBeVisible();
-  await w.getByRole('radio', { name: /Tiny Shakespeare/ }).click();
+  await w.getByRole('checkbox', { name: /Tiny Shakespeare/ }).click();
   await w.getByLabel('Preview').waitFor({ timeout: 30_000 });
   await w.getByRole('button', { name: 'Next: Tokenizer' }).click();
 

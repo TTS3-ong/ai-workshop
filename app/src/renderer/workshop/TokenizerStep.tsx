@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useEngine, useLast } from '../engine-cache';
 import { useDraft, useGoTo } from './context';
-import { withTokenizer } from './draft';
+import { sourceOf, withTokenizer } from './draft';
 import { StepFrame } from './StepFrame';
 
 interface PreviewResult { tokens: string[]; ids: number[]; vocab_size: number }
@@ -69,7 +69,7 @@ export function TokenizerStep() {
   const { data: result, error } = useEngine<PreviewResult>(
     draft.data ? '/tokenizer/preview' : null,
     'The tokenizer could not be made.',
-    draft.data ? { source: draft.data.source, kind, vocab_size: kind === 'bpe' ? vocab : null, text: settled, clean: draft.clean } : undefined,
+    draft.data ? { source: sourceOf(draft.data), kind, vocab_size: kind === 'bpe' ? vocab : null, text: settled, clean: draft.clean } : undefined,
   );
   const busy = settled !== text || (!result && !error);
   // The tokens cut before stay until the new ones are there.

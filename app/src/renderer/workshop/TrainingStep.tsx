@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { CloseAppsWarning } from './CloseAppsWarning';
 import { useDraft } from './context';
-import type { Draft } from './draft';
+import { sourceOf, textNames, type Draft } from './draft';
 import { errorOf, LiveRun } from './LiveRun';
 import { StepFrame } from './StepFrame';
 import { schedule } from './training';
@@ -41,7 +41,7 @@ const learn = (
 function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string) => void }) {
   const model = draft.model!;
   const modelName = model.kind === 'preset' ? model.name : 'Custom size';
-  const [name, setName] = useState(`${modelName} on ${draft.data?.name ?? 'your data'}`);
+  const [name, setName] = useState(`${modelName} on ${draft.data ? textNames(draft.data.map((t) => t.name)) : 'your data'}`);
   const [steps, setSteps] = useState(String(model.suggestedSteps));
   const [batch, setBatch] = useState(String(model.batchSize));
   const [lr, setLr] = useState('3e-4');
@@ -64,7 +64,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
       const tok = draft.tokenizer!;
       const body = {
         name: name.trim(),
-        source: draft.data!.source,
+        source: sourceOf(draft.data!),
         clean: draft.clean,
         tokenizer: { kind: tok.kind, vocab_size: tok.kind === 'bpe' ? tok.vocabSize : null },
         ...(model.kind === 'preset' ? { preset: model.key } : { model: model.spec }),

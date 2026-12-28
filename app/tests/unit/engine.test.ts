@@ -38,6 +38,13 @@ const until = async (cond: () => boolean, ms: number) => {
   }
 };
 
+test('a program that cannot even be tried to start is reported as crashed', async () => {
+  // A null byte makes spawn throw at once, as Windows does for a damaged python.exe.
+  const e = new EngineProcess({ python: 'python\0', dataDir: tmpdir(), gpuMemoryPercent: 90, cpuThreads: null });
+  const s = await e.start();
+  expect(s).toMatchObject({ status: 'crashed', message: expect.stringContaining('could not be started') });
+});
+
 describe.skipIf(!existsSync(PYTHON))('EngineProcess (real engine)', () => {
   test('starts, answers with the token, rejects without it', async () => {
     const e = make();

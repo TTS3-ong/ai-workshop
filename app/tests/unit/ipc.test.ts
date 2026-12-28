@@ -84,7 +84,7 @@ function writeOldEngine(userDataDir: string, withVenv: boolean) {
     JSON.stringify({ variant: 'cpu', torchVersion: '2.9.0', engineVersion: '0.1.0', cuda: false, mps: false, installedAt: 'x' }),
   );
   if (withVenv) {
-    const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');
+    const python = join(engineDir, '.venv', 'bin', 'python'); // setup() plays a Linux computer
     mkdirSync(dirname(python), { recursive: true });
     writeFileSync(python, '');
   }
