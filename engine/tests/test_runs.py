@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -94,16 +96,40 @@ def test_load_weights_does_not_read_the_optimizer_state(tmp_path):
     run = RunStore(tmp_path / "runs").create("big", {})
     run.save_checkpoint({"model": {"w": torch.zeros(10)}, "optimizer": {"m": torch.zeros(400 * 2**20 // 4)}})
     script = f"""
-import resource
+import sys
 from pathlib import Path
+import psutil
 import torch
 from aiw_engine.runs import RunStore
 run = RunStore(Path({str(tmp_path / 'runs')!r})).get({run.id!r})
-before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+def most_memory():  # the most bytes this process has used so far
+    if sys.platform == "win32":
+        return psutil.Process().memory_info().peak_wset
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+before = most_memory()
 weights = run.load_weights()["model"]
 assert weights["w"].shape == (10,)
-print((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) // 1024)
+print((most_memory() - before) // 1024**2)
 """
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
     grown_mb = int(out.stdout.strip().splitlines()[-1])
     assert grown_mb < 100, f"loading the weights grew memory by {grown_mb} MB"
+
+
+def test_reading_a_run_waits_while_windows_has_the_file_locked(tmp_path, monkeypatch):
+    import aiw_engine.runs as runs
+
+    store = runs.RunStore(tmp_path / "runs")
+    rid = store.create("locked", {}).id
+    monkeypatch.setattr(runs, "RETRY_DELAY", 0)
+    refusals = [PermissionError(13, "Permission denied")] * 3
+    real = Path.read_text
+
+    def read_text(self, *a, **k):
+        if self.name == "run.json" and refusals:
+            raise refusals.pop()
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert store.get(rid).name == "locked" and not refusals

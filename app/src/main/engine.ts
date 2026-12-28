@@ -76,10 +76,17 @@ export class EngineProcess {
       '--gpu-memory-percent', String(this.opts.gpuMemoryPercent)];
     if (this.opts.cpuThreads !== null) args.push('--cpu-threads', String(this.opts.cpuThreads));
 
-    const child = spawn(this.opts.python, args, {
-      env: { ...process.env, AIW_ENGINE_TOKEN: this.token, PYTHONUNBUFFERED: '1' },
-      windowsHide: true,
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(this.opts.python, args, {
+        env: { ...process.env, AIW_ENGINE_TOKEN: this.token, PYTHONUNBUFFERED: '1' },
+        windowsHide: true,
+      });
+    } catch (err) {
+      // Windows refuses a damaged python.exe right here, not with an 'error' event.
+      this.crashed(`The engine could not be started: ${(err as Error).message}`);
+      return this.state;
+    }
     this.child = child;
     const onData = (chunk: Buffer) => {
       for (const line of chunk.toString('utf8').split(/\r?\n/)) if (line) this.log.push(line);

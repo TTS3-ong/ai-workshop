@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -36,8 +37,8 @@ test('the logo sits on a 16-unit pixel grid, so it stays sharp at 16 and 32 px',
 });
 
 test('on Linux the windows carry the icon themselves', () => {
-  expect(windowIcon('linux', true, '/opt/app/resources', '/opt/app')).toBe('/opt/app/resources/icon.png');
-  expect(windowIcon('linux', false, '/x', '/src/app')).toBe('/src/app/build/icon.png');
+  expect(windowIcon('linux', true, '/opt/app/resources', '/opt/app')).toBe(join('/opt/app/resources', 'icon.png'));
+  expect(windowIcon('linux', false, '/x', '/src/app')).toBe(join('/src/app', 'build', 'icon.png'));
   expect(windowIcon('win32', true, '/x', '/y')).toBeUndefined();
   expect(windowIcon('darwin', true, '/x', '/y')).toBeUndefined();
   const cfg = JSON.parse(readFileSync('electron-builder.json', 'utf8'));

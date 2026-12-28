@@ -26,13 +26,12 @@ RETRY_DELAY = 0.1  # seconds; doubled on each retry
 RETRIES = 6
 
 
-def _replace(tmp: Path, path: Path) -> None:
-    """os.replace, retried: on Windows it fails while another program
-    (our own reader, an antivirus scanner) briefly has the file open."""
+def _retried(action):
+    """The action's result, retried: on Windows a file can't be opened, replaced or deleted
+    while another program (our own reader or writer, an antivirus scanner) briefly uses it."""
     for attempt in range(RETRIES):
         try:
-            os.replace(tmp, path)
-            return
+            return action()
         except PermissionError:
             if attempt == RETRIES - 1:
                 raise
@@ -44,7 +43,7 @@ def _write_atomic(path: Path, write) -> None:
     tmp = path.with_name(path.name + ".tmp")
     try:
         write(tmp)
-        _replace(tmp, path)
+        _retried(lambda: os.replace(tmp, path))
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -53,7 +52,7 @@ def _write_atomic(path: Path, write) -> None:
 class Run:
     def __init__(self, dir: Path):
         self.dir = Path(dir)
-        meta = json.loads((self.dir / "run.json").read_text(encoding="utf-8"))
+        meta = json.loads(_retried(lambda: (self.dir / "run.json").read_text(encoding="utf-8")))
         self.id: str = meta["id"]
         self.name: str = meta["name"]
         self.settings: dict = meta["settings"]
@@ -177,16 +176,9 @@ class RunStore:
         return Run(d)
 
     def delete(self, run_id: str) -> None:
-        """Remove a run and all its files, retried like _replace (Windows briefly locks open files)."""
+        """Remove a run and all its files."""
         d = self.get(run_id).dir
-        for attempt in range(RETRIES):
-            try:
-                shutil.rmtree(d)
-                return
-            except PermissionError:
-                if attempt == RETRIES - 1:
-                    raise
-                time.sleep(RETRY_DELAY * 2**attempt)
+        _retried(lambda: shutil.rmtree(d))
 
     def list(self) -> list[Run]:
         runs = [Run(p.parent) for p in self.root.glob("*/run.json")]
