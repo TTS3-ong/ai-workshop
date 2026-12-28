@@ -16,7 +16,7 @@ import os
 import secrets
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import torch
@@ -153,9 +153,14 @@ class RunStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._newest: datetime | None = None
 
     def create(self, name: str, settings: dict) -> Run:
         now = datetime.now()
+        # Windows' clock moves in steps: two runs made within one step still need an order.
+        if self._newest is not None and timedelta(0) <= self._newest - now < timedelta(seconds=1):
+            now = self._newest + timedelta(microseconds=1)
+        self._newest = now
         run_id = f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
         d = self.root / run_id
         d.mkdir()

@@ -133,3 +133,17 @@ def test_reading_a_run_waits_while_windows_has_the_file_locked(tmp_path, monkeyp
 
     monkeypatch.setattr(Path, "read_text", read_text)
     assert store.get(rid).name == "locked" and not refusals
+
+
+def test_runs_made_in_the_same_moment_keep_their_order(tmp_path, monkeypatch):
+    import aiw_engine.runs as runs
+
+    class StoppedClock(runs.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 3, 4, 5)
+
+    monkeypatch.setattr(runs, "datetime", StoppedClock)
+    s = RunStore(tmp_path)
+    made = [s.create(str(i), {}).id for i in range(8)]
+    assert [r.id for r in s.list()] == made[::-1]
