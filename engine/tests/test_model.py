@@ -64,3 +64,43 @@ def test_gpt_loss_ignores_minus_100():
     expected = F.cross_entropy(logits[0, 3:4], torch.tensor([7]))
     assert torch.allclose(loss, expected)
     assert model.block_size == 6
+
+
+def rereading_everything(model, idx, n, top_k=None):
+    """Writing without a memory: the whole window is read again for every token."""
+    from aiw_engine.model import sample_next
+
+    with torch.no_grad():
+        for _ in range(n):
+            logits, _ = model(idx[:, -model.block_size:])
+            idx = torch.cat((idx, sample_next(logits[:, -1, :], 1.0, top_k)), dim=1)
+    return idx
+
+
+def test_writing_reads_only_new_tokens_and_gives_the_same_text():
+    """Past the end of the context (16) too, and for several texts at once."""
+    torch.manual_seed(0)
+    model = GPT(CFG).eval()
+    start = torch.randint(0, 50, (3, 5))
+    expected = rereading_everything(model, start, 30, top_k=1)
+    assert model.generate(start, 30, top_k=1).tolist() == expected.tolist()
+    torch.manual_seed(7)
+    drawn = rereading_everything(model, start[:1], 30)
+    torch.manual_seed(7)
+    assert list(model.stream(start[:1], 30)) == drawn[0, 5:].tolist()
+
+
+def test_a_reader_gives_the_same_scores_as_the_whole_model():
+    from aiw_engine.model import Reader
+
+    torch.manual_seed(0)
+    model = GPT(CFG).eval()
+    text = torch.randint(0, 50, (2, 20))
+    reader, shown = Reader(model), []
+    model.blocks[0].register_forward_pre_hook(lambda _m, args: shown.append(args[0].shape[1]))
+    for n in range(4, 21):
+        got = reader(text[:, :n])
+        read = shown[-1]
+        want = model(text[:, max(0, n - 16) : n])[0][:, -1]
+        assert torch.allclose(got, want, atol=1e-5), n
+        assert read == (4 if n == 4 else 1 if n <= 16 else 16)

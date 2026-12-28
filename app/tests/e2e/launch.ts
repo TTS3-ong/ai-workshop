@@ -28,9 +28,9 @@ export async function launchApp(
   return { app, launcher, userData };
 }
 
-/** The Workshop shows by itself once the engine is ready. */
+/** The Workshop shows by itself while the engine starts; this waits until the engine is ready too. */
 export function workshopShown(page: Page, timeout = 60_000) {
-  return page.getByRole('navigation', { name: 'Steps' }).waitFor({ timeout });
+  return page.getByRole('navigation', { name: 'Steps' }).getByText('Connected to the engine').waitFor({ timeout });
 }
 
 /** Open the menu at the top right and choose one of its items. */

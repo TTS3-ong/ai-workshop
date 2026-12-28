@@ -119,3 +119,21 @@ def test_plain_copies_on_amd_windows(monkeypatch):
     x, y = get_batch(np.arange(1000), 16, 2, "cuda")
     assert pinned == []
     assert torch.equal(y[:, :-1], x[:, 1:])
+
+
+def test_listed_arithmetic_sizes_match_the_text(tmp_path):
+    from aiw_engine.arithmetic import ARITHMETIC_DATASETS, dataset_text
+
+    listed = {d["key"]: d["size_bytes"] for d in list_datasets(tmp_path)}
+    for key, steps in ARITHMETIC_DATASETS.items():
+        assert listed[key] == len(dataset_text(steps).encode("utf-8"))
+
+
+def test_encoding_a_whole_text_gives_the_tokenizers_ids():
+    from aiw_engine.data import encode_array
+    from aiw_engine.tokenizers import BPETokenizer
+
+    text = "Héllo wörld 🙂\n" * 50
+    known = CharTokenizer.train("Hello wörld\n")  # é and 🙂 are unknown
+    for tok in (known, CharTokenizer.train(text), BPETokenizer.train(text, 300)):
+        assert encode_array(text, tok).tolist() == tok.encode(text)

@@ -5,5 +5,5 @@
     "strict": true, "esModuleInterop": true, "skipLibCheck": true, "resolveJsonModule": true,
     "types": ["node"], "noEmit": true
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "tests/**/*", "*.config.ts", "src/renderer/raw.d.ts"]
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "tests/**/*", "*.config.ts", "src/renderer/raw.d.ts", "src/renderer/env.d.ts"]
 }

@@ -49,6 +49,8 @@ export interface HandlerDeps {
   chooseSharePath: (kind: SharePathKind, defaultName?: string) => Promise<string | null>;
 }
 
+const NO_GPU: GpuInfo = { kind: 'none', name: null, vramBytes: null, driverVersion: null };
+
 function diskFree(dir: string): number {
   let d = dir;
   while (!existsSync(d) && dirname(d) !== d) d = dirname(d);
@@ -69,7 +71,10 @@ export function canTrainUpTo(presets: PresetSummary[] | null): { name: string; p
 export function createHandlers(deps: HandlerDeps) {
   let settings: Settings = loadSettings(deps.settingsFile, deps.userDataDir);
   let gpu: GpuInfo | null = null;
+  let detecting: Promise<GpuInfo> | null = null;
   let engine: EngineLike | null = null;
+  /** Settles once the current engine is ready or has failed to start. */
+  let starting: Promise<unknown> = Promise.resolve();
   let installing = false;
   let nextSub = 1;
   const subs = new Map<number, () => void>();
@@ -81,8 +86,18 @@ export function createHandlers(deps: HandlerDeps) {
 
   async function getGpu(refresh = false): Promise<GpuInfo> {
     if (deps.env.gpu) return JSON.parse(deps.env.gpu) as GpuInfo;
-    if (!gpu || refresh) gpu = await detectGpu(deps.run, deps.platform, deps.arch, deps.sysfs);
-    return gpu;
+    if (gpu && !refresh) return gpu;
+    // Asked again while it runs: share the one detection (it starts other programs and can take seconds).
+    detecting ??= detectGpu(deps.run, deps.platform, deps.arch, deps.sysfs)
+      .then((g) => (gpu = g))
+      .finally(() => (detecting = null));
+    return detecting;
+  }
+
+  /** Whether this computer has an engine to start. Doesn't depend on the graphics card. */
+  function installed(): boolean {
+    const torch = chooseTorch(NO_GPU, deps.platform, deps.arch, deps.env.torchIndexUrl);
+    return torch.supported && !needsInstall(marker(torch.variant));
   }
 
   function marker(choiceVariant: string): EngineMarker | null {
@@ -97,14 +112,20 @@ export function createHandlers(deps: HandlerDeps) {
   }
 
   async function launcherState(refreshGpu = false): Promise<LauncherState> {
-    const g = await getGpu(refreshGpu);
+    // With an engine there is nothing left to choose, so its state doesn't wait for the card;
+    // startEngineIfInstalled sends the card once it is known.
+    const g = engine && !refreshGpu && !deps.env.gpu ? (gpu ?? NO_GPU) : await getGpu(refreshGpu);
     const torch = chooseTorch(g, deps.platform, deps.arch, deps.env.torchIndexUrl);
     const m = marker(torch.variant);
     const outdated = torch.supported && m !== null && m.engineVersion !== REQUIRED_ENGINE_VERSION;
     const install = torch.supported ? needsInstall(m) : true;
     const ready = engine?.state.status === 'ready';
-    const hardware = ready ? (await engine!.request<Record<string, unknown>>('GET', '/hardware')).data : null;
-    const presets = ready ? (await engine!.request<PresetSummary[]>('GET', '/presets')).data : null;
+    const [hardware, presets] = ready
+      ? await Promise.all([
+          engine!.request<Record<string, unknown>>('GET', '/hardware').then((r) => r.data),
+          engine!.request<PresetSummary[]>('GET', '/presets').then((r) => r.data),
+        ])
+      : [null, null];
     return {
       gpu: g,
       torch,
@@ -141,7 +162,9 @@ export function createHandlers(deps: HandlerDeps) {
       // Keep the launcher in step with the engine: starting, ready, crashed.
       if (engine === e) void pushState();
     });
-    await e.start();
+    const start = e.start();
+    starting = start.catch(() => {});
+    await start;
   }
 
   async function stopEngine(): Promise<void> {
@@ -162,10 +185,9 @@ export function createHandlers(deps: HandlerDeps) {
     },
 
     async startEngineIfInstalled(): Promise<LauncherState> {
-      const s = await launcherState();
-      if (!s.needsInstall && !engine) {
-        await startEngine();
-      }
+      // Side by side: the engine needs a few seconds, and so can finding the graphics card.
+      const start = !engine && installed() ? startEngine() : null;
+      await Promise.all([start, getGpu()]);
       return pushState();
     },
 
@@ -174,7 +196,7 @@ export function createHandlers(deps: HandlerDeps) {
       installing = true;
       try {
         await stopEngine();
-        const gpu: GpuInfo = useCpu ? { kind: 'none', name: null, vramBytes: null, driverVersion: null } : await getGpu();
+        const gpu: GpuInfo = useCpu ? NO_GPU : await getGpu();
         const torch = chooseTorch(gpu, deps.platform, deps.arch, deps.env.torchIndexUrl);
         const p = paths();
         const uv = p.uvCandidates.find((c) => !isAbsolute(c) || existsSync(c)) ?? 'uv';
@@ -235,6 +257,7 @@ export function createHandlers(deps: HandlerDeps) {
         return { status: 400, data: { error: 'Invalid engine path.' } as T };
       }
       if (method !== 'GET' && method !== 'POST') return { status: 400, data: { error: 'Invalid method.' } as T };
+      if (engine?.state.status === 'starting') await starting; // the window is already open: answer as soon as it can
       if (!engine || engine.state.status !== 'ready') return { status: 503, data: { error: 'Engine is not running.' } as T };
       return engine.request<T>(method, path, body);
     },

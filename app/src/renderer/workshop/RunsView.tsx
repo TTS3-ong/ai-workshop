@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SharePathKind } from '../../shared/types';
+import { useEngine } from '../engine-cache';
 import { formatParams } from '../format';
 import { useDraft, useGoTo, useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
@@ -113,14 +114,19 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
     };
   }, [ids]);
 
+  const series = useMemo(
+    () =>
+      (details ?? []).map((d, i) => ({
+        name: d.name,
+        color: SERIES_COLORS[i],
+        points: d.metrics.map((m) => ({ x: m.step, y: m.val_loss ?? NaN })),
+      })),
+    [details],
+  );
+
   if (error) return <p className="error-text">{error}</p>;
   if (!details) return <p className="muted">Loading the runs…</p>;
 
-  const series = details.map((d, i) => ({
-    name: d.name,
-    color: SERIES_COLORS[i],
-    points: d.metrics.map((m) => ({ x: m.step, y: m.val_loss ?? NaN })),
-  }));
   const rows: [string, (d: RunDetail) => string][] = [
     ['Type', typeOf],
     ['Model size', sizeOf],
@@ -140,7 +146,7 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
     <section className="compare" aria-label="Comparison">
       <h3>Validation loss</h3>
       <LossChart series={series} />
-      <div className="card table-wrap">
+      <div className="table-wrap">
         <table className="compare-table" aria-label="Compared runs">
           <thead>
             <tr>
@@ -170,13 +176,13 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
         {details.map((d) => {
           const newest = d.samples[d.samples.length - 1];
           return (
-            <div key={d.id} className="card">
+            <div key={d.id} className="group">
               <h3>{d.name}</h3>
               {newest ? (
-                <>
+                <div className="paper sheet-of-text">
                   <span className="muted small">Step {newest.step.toLocaleString('en')}</span>
                   <pre className="written">{newest.text}</pre>
-                </>
+                </div>
               ) : (
                 <p className="muted small">No sample yet.</p>
               )}
@@ -191,10 +197,10 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
 export function RunsView() {
   const [draft, setDraft] = useDraft();
   const goTo = useGoTo();
-  const [runs, setRuns] = useState<RunRow[] | null>(null);
-  const [names, setNames] = useState<Record<string, string>>({});
-  const [chatNames, setChatNames] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
+  const { data, error } = useEngine<RunRow[]>('/runs', 'The runs could not be loaded.');
+  const runs = data ?? (error === null ? null : []);
+  const datasets = useEngine<{ source: string; name: string }[]>('/datasets', '').data;
+  const chatSets = useEngine<{ source: string; name: string }[]>('/chat-datasets', '').data;
   const [checked, setChecked] = useState<string[]>([]);
   const [compared, setCompared] = useState<string[] | null>(null);
 
@@ -204,15 +210,6 @@ export function RunsView() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [upgrading, setUpgrading] = useState<Project<ProjectRun> | null>(null);
   const runsChanged = useRunsChanged();
-
-  async function loadRuns() {
-    const r = await window.aiw.engineRequest<RunRow[] & { error?: string }>('GET', '/runs');
-    if (r.status === 200 && Array.isArray(r.data)) setRuns(r.data);
-    else {
-      setError((r.data as { error?: string } | null)?.error ?? 'The runs could not be loaded.');
-      setRuns((old) => old ?? []);
-    }
-  }
 
   /** Ask for a path, then send it to the engine; says how it went. */
   async function share(
@@ -244,7 +241,7 @@ export function RunsView() {
 
   const importAiw = () =>
     share('open-aiw', undefined, (path) => window.aiw.engineRequest('POST', '/runs/import', { path }), (data) => {
-      void loadRuns();
+      runsChanged();
       return importedMessage(data as { name: string; needs_model: { key: string; name: string } | null });
     });
 
@@ -261,26 +258,15 @@ export function RunsView() {
     setCompared((c) => (c && c.includes(r.id) ? null : c));
     if (draft.activeRunId === r.id) setDraft({ ...draft, activeRunId: null });
     runsChanged();
-    void loadRuns();
   }
-
-  useEffect(() => {
-    void loadRuns();
-    void window.aiw.engineRequest<{ source: string; name: string }[]>('GET', '/datasets').then((r) => {
-      if (r.status === 200 && Array.isArray(r.data)) setNames(Object.fromEntries(r.data.map((d) => [d.source, d.name])));
-    });
-    void window.aiw.engineRequest<{ source: string; name: string }[]>('GET', '/chat-datasets').then((r) => {
-      if (r.status === 200 && Array.isArray(r.data)) setChatNames(Object.fromEntries(r.data.map((d) => [d.source, d.name])));
-    });
-  }, []);
 
   const dataName = (r: RunRow) => {
     if ((r.kind === 'chat' || r.kind === 'open') && r.settings.dataset) {
       const d = r.settings.dataset;
-      return chatNames[d] ?? d.replace(/\.jsonl$/, '');
+      return chatSets?.find((x) => x.source === d)?.name ?? d.replace(/\.jsonl$/, '');
     }
     const source = r.settings.source;
-    return names[source] ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
+    return datasets?.find((x) => x.source === source)?.name ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
   };
 
   function toggle(id: string, on: boolean) {
@@ -318,7 +304,7 @@ export function RunsView() {
         <>
           <ProjectCards projects={groupProjects(runs)} onUpgrade={setUpgrading} />
           <h3 className="section-title">All runs</h3>
-          <div className="card table-wrap">
+          <div className="table-wrap">
             <table className="runs-table" aria-label="Runs">
               <thead>
                 <tr>
@@ -351,7 +337,7 @@ export function RunsView() {
                           onChange={(e) => toggle(r.id, e.target.checked)}
                         />
                       </td>
-                      <td>{r.name}</td>
+                      <td className="run-name">{r.name}</td>
                       <td>{typeOf(r)}</td>
                       <td>{sizeOf(r)}</td>
                       <td>{dataName(r)}</td>

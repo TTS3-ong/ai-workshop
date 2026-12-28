@@ -44,34 +44,47 @@ export function liveFromDetail(detail: RunDetail): Live {
 /** The live loss series is thinned to at most this many points, so a long run stays light to draw. */
 export const MAX_LOSS_POINTS = 2000;
 
-/** Keep every other point (and always the newest), halving a series that grew too long. */
-function thin<T>(points: T[]): T[] {
-  return points.filter((_, i) => i % 2 === 0 || i === points.length - 1);
+/** The series with `added` at its end; every other point (never the newest) is dropped when it grew too long. */
+function append<T>(points: T[], added: T[]): T[] {
+  if (added.length === 0) return points;
+  let all = points.concat(added);
+  while (all.length > MAX_LOSS_POINTS) all = all.filter((_, i) => i % 2 === 0 || i === all.length - 1);
+  return all;
+}
+
+type RunEvent = { type: string; [k: string]: unknown };
+
+/** Apply several training steps at once: they arrive far faster than a screen can show them. */
+export function reduceSteps(s: Live, events: RunEvent[]): Live {
+  if (events.length === 0) return s;
+  const losses: Live['losses'] = [];
+  const rewards: Live['rewards'] = [];
+  let { step, tokensPerSec, secondsPerStep, memoryBytes } = s;
+  for (const e of events) {
+    step = Number(e.step);
+    if (typeof e.tokens_per_sec === 'number') tokensPerSec = e.tokens_per_sec;
+    if (typeof e.seconds_per_step === 'number') secondsPerStep = e.seconds_per_step;
+    if (typeof e.memory_bytes === 'number') memoryBytes = e.memory_bytes;
+    if (typeof e.reward === 'number') rewards.push({ step, value: e.reward });
+    else losses.push({ step, loss: Number(e.loss) });
+  }
+  return {
+    ...s,
+    status: 'running',
+    step,
+    tokensPerSec,
+    secondsPerStep,
+    memoryBytes,
+    losses: append(s.losses, losses),
+    rewards: append(s.rewards, rewards),
+  };
 }
 
 /** Apply one event from the engine's training stream. */
-export function reduceLive(s: Live, e: { type: string; [k: string]: unknown }): Live {
+export function reduceLive(s: Live, e: RunEvent): Live {
   switch (e.type) {
-    case 'step': {
-      const step = Number(e.step);
-      const running = {
-        ...s,
-        status: 'running' as const,
-        step,
-        tokensPerSec: typeof e.tokens_per_sec === 'number' ? e.tokens_per_sec : s.tokensPerSec,
-        secondsPerStep: typeof e.seconds_per_step === 'number' ? e.seconds_per_step : s.secondsPerStep,
-        memoryBytes: typeof e.memory_bytes === 'number' ? e.memory_bytes : s.memoryBytes,
-      };
-      if (typeof e.reward === 'number') {
-        const rewards = [...s.rewards, { step, value: e.reward }];
-        return { ...running, rewards: rewards.length > MAX_LOSS_POINTS ? thin(rewards) : rewards };
-      }
-      const losses = [...s.losses, { step, loss: Number(e.loss) }];
-      return {
-        ...running,
-        losses: losses.length > MAX_LOSS_POINTS ? thin(losses) : losses,
-      };
-    }
+    case 'step':
+      return reduceSteps(s, [e]);
     case 'checkpoint':
       return { ...s, status: 'running' };
     case 'eval':

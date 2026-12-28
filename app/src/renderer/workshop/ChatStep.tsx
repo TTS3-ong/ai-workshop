@@ -1,4 +1,5 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEngine } from '../engine-cache';
 import { useDraft } from './context';
 import type { RunRow } from './FinetuneStep';
 import { errorOf } from './LiveRun';
@@ -69,10 +70,15 @@ function BotSelect({
 }
 
 function Conversation({ title, column }: { title: string | null; column: Column }) {
+  const list = useRef<HTMLOListElement>(null);
+  // The newest message stays in view.
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [column.messages.length, column.thinking]);
   return (
     <div className="chat-column">
       {title && <h3>{title}</h3>}
-      <ol className="conversation" aria-label="Conversation">
+      <ol className="conversation" aria-label="Conversation" ref={list}>
         {column.messages.map((m, i) =>
           m.role === 'user' ? (
             <li key={i} className="user">
@@ -97,9 +103,13 @@ function Conversation({ title, column }: { title: string | null; column: Column 
 
 export function ChatStep() {
   const [draft] = useDraft();
-  const [runs, setRuns] = useState<RunRow[] | null>(null);
-  const [first, setFirst] = useState('');
-  const [second, setSecond] = useState('');
+  const answer = useEngine<RunRow[]>('/runs', '');
+  const runs = answer.error !== null ? [] : (answer.data?.filter((x) => x.has_checkpoint) ?? null);
+  /** The bots picked here; until then the newest fine-tuned one, and any other to compare it with. */
+  const [picked, setPicked] = useState<[string | null, string | null]>([null, null]);
+  const valid = (id: string | null) => (runs?.some((r) => r.id === id) ? id : null);
+  const first = valid(picked[0]) ?? defaultBot(runs ?? [], draft.finetuneRunId);
+  const second = valid(picked[1]) ?? runs?.find((x) => x.id !== first)?.id ?? first;
   const [compare, setCompare] = useState(false);
   const [columns, setColumns] = useState<[Column, Column]>([emptyColumn, emptyColumn]);
   const [text, setText] = useState('');
@@ -107,17 +117,6 @@ export function ChatStep() {
   const [useTopK, setUseTopK] = useState(true);
   const [topK, setTopK] = useState('40');
   const [length, setLength] = useState('200');
-
-  useEffect(() => {
-    void window.aiw.engineRequest<RunRow[]>('GET', '/runs').then((r) => {
-      const list = r.status === 200 && Array.isArray(r.data) ? r.data.filter((x) => x.has_checkpoint) : [];
-      setRuns(list);
-      const a = defaultBot(list, draft.finetuneRunId);
-      setFirst(a);
-      setSecond(list.find((x) => x.id !== a)?.id ?? a);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const k = Number(topK);
   const topKOk = !useTopK || (Number.isInteger(k) && k >= 1 && k <= 200);
@@ -171,38 +170,71 @@ export function ChatStep() {
       ) : runs.length === 0 ? (
         <p className="muted">Train or fine-tune a model first.</p>
       ) : (
-        <>
-          <div className="card">
-            <BotSelect
-              label="Bot"
-              runs={runs}
-              value={first}
-              disabled={waiting}
-              onChange={(id) => {
-                setFirst(id);
-                setColumn(0, () => emptyColumn);
-              }}
-            />
-            <label className="check">
-              <input type="checkbox" checked={compare} disabled={waiting} onChange={(e) => setCompare(e.target.checked)} />
-              <span>Compare with another bot</span>
-            </label>
-            {compare && (
+        <div className="split chat-split">
+          <div className="tools">
+            <section className="group">
               <BotSelect
-                label="Second bot"
+                label="Bot"
                 runs={runs}
-                value={second}
+                value={first}
                 disabled={waiting}
                 onChange={(id) => {
-                  setSecond(id);
-                  setColumn(1, () => emptyColumn);
+                  // Switching the first bot leaves the second where it is.
+                  setPicked([id, second]);
+                  setColumn(0, () => emptyColumn);
                 }}
               />
-            )}
-            <p className="muted small">Small models make things up, and a model that was not fine-tuned does not answer in turns.</p>
+              <label className="check">
+                <input type="checkbox" checked={compare} disabled={waiting} onChange={(e) => setCompare(e.target.checked)} />
+                <span>Compare with another bot</span>
+              </label>
+              {compare && (
+                <BotSelect
+                  label="Second bot"
+                  runs={runs}
+                  value={second}
+                  disabled={waiting}
+                  onChange={(id) => {
+                    setPicked([first, id]);
+                    setColumn(1, () => emptyColumn);
+                  }}
+                />
+              )}
+              <p className="muted small">Small models make things up, and a model that was not fine-tuned does not answer in turns.</p>
+            </section>
+            <details className="group advanced">
+              <summary>Settings</summary>
+              <label className="field">
+                <span>Temperature</span>
+                <input
+                  type="range"
+                  aria-label="Temperature"
+                  min={0.1}
+                  max={2}
+                  step={0.1}
+                  value={temperature}
+                  onChange={(e) => setTemperature(e.target.value)}
+                />
+                <span className="tabular">{Number(temperature).toFixed(1)}</span>
+              </label>
+              <div className="field">
+                <label className="check">
+                  <input type="checkbox" checked={useTopK} onChange={(e) => setUseTopK(e.target.checked)} />
+                  <span>Only pick from the top k tokens</span>
+                </label>
+                <input type="number" min={1} max={200} value={topK} disabled={!useTopK} aria-label="k" onChange={(e) => setTopK(e.target.value)} />
+              </div>
+              {!topKOk && <p className="error-text small">k must be a whole number from 1 to 200.</p>}
+              <label className="field">
+                <span>Reply length</span>
+                <input type="number" min={1} max={1000} value={length} onChange={(e) => setLength(e.target.value)} />
+                <span className="muted small">tokens</span>
+              </label>
+              {!lengthOk && <p className="error-text small">The reply length must be a whole number from 1 to 1000.</p>}
+            </details>
           </div>
 
-          <div className={`card chat ${compare ? 'two' : ''}`}>
+          <div className={`chat ${compare ? 'two' : ''}`}>
             <div className="chat-columns">
               <Conversation title={compare ? nameOf(first) : null} column={columns[0]} />
               {compare && <Conversation title={nameOf(second)} column={columns[1]} />}
@@ -210,6 +242,7 @@ export function ChatStep() {
             <label className="field stacked">
               <span>Message</span>
               <textarea
+                className="on-paper"
                 rows={2}
                 value={text}
                 maxLength={10_000}
@@ -219,46 +252,15 @@ export function ChatStep() {
               />
             </label>
             <div className="actions">
-              <button className="primary" disabled={!canSend} onClick={send}>
-                Send
-              </button>
               <button disabled={waiting} onClick={() => setColumns([emptyColumn, emptyColumn])}>
                 New conversation
               </button>
+              <button className="primary" disabled={!canSend} onClick={send}>
+                Send
+              </button>
             </div>
           </div>
-
-          <details className="card advanced">
-            <summary>Settings</summary>
-            <label className="field">
-              <span>Temperature</span>
-              <input
-                type="range"
-                aria-label="Temperature"
-                min={0.1}
-                max={2}
-                step={0.1}
-                value={temperature}
-                onChange={(e) => setTemperature(e.target.value)}
-              />
-              <span className="tabular">{Number(temperature).toFixed(1)}</span>
-            </label>
-            <div className="field">
-              <label className="check">
-                <input type="checkbox" checked={useTopK} onChange={(e) => setUseTopK(e.target.checked)} />
-                <span>Only pick from the top k tokens</span>
-              </label>
-              <input type="number" min={1} max={200} value={topK} disabled={!useTopK} aria-label="k" onChange={(e) => setTopK(e.target.value)} />
-            </div>
-            {!topKOk && <p className="error-text small">k must be a whole number from 1 to 200.</p>}
-            <label className="field">
-              <span>Reply length</span>
-              <input type="number" min={1} max={1000} value={length} onChange={(e) => setLength(e.target.value)} />
-              <span className="muted small">tokens</span>
-            </label>
-            {!lengthOk && <p className="error-text small">The reply length must be a whole number from 1 to 1000.</p>}
-          </details>
-        </>
+        </div>
       )}
     </StepFrame>
   );

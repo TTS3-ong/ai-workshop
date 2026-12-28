@@ -4,6 +4,7 @@ import {
   MAX_LOSS_POINTS,
   liveFromDetail,
   reduceLive,
+  reduceSteps,
   schedule,
   stepTimeLeftSeconds,
   timeLeftSeconds,
@@ -173,4 +174,18 @@ describe('finetuneSteps', () => {
     expect(finetuneSteps(10, 4)).toBe(100);
     expect(finetuneSteps(15000, 4)).toBe(2000);
   });
+});
+
+test('several steps at once give the same as one after the other', () => {
+  const start = liveFromDetail({ status: 'created', settings: { train: { max_steps: 100 } }, metrics: [], samples: [] });
+  const events = [
+    { type: 'step', step: 1, loss: 4, tokens_per_sec: 10, seconds_per_step: 0.1, memory_bytes: 5 },
+    { type: 'step', step: 2, reward: 0.5 },
+    { type: 'step', step: 3, loss: 3, tokens_per_sec: 20 },
+  ];
+  const together = reduceSteps(start, events);
+  expect(together).toEqual(events.reduce(reduceLive, start));
+  expect(together.step).toBe(3);
+  expect(together.tokensPerSec).toBe(20);
+  expect(reduceSteps(start, [])).toBe(start);
 });

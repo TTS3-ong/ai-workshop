@@ -7,7 +7,7 @@ export default defineConfig({
   preload: { build: { rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') } } },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
-    build: { rollupOptions: { input: resolve(__dirname, 'src/renderer/index.html') } },
+    build: { minify: true, rollupOptions: { input: resolve(__dirname, 'src/renderer/index.html') } },
     plugins: [react()],
     // The Model step shows the engine's real model code (engine/src/aiw_engine/model.py).
     server: { fs: { allow: [resolve(__dirname, '..')] } },

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, shell, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { join } from 'node:path';
 import { version as APP_VERSION } from '../../package.json';
@@ -90,7 +90,8 @@ function createMainWindow(): BrowserWindow {
     resizable: true,
     title: APP_NAME,
     icon: windowIcon(process.platform, app.isPackaged, process.resourcesPath, app.getAppPath()),
-    backgroundColor: '#0f1115',
+    backgroundColor: '#12332c', // --mat: no flash of another colour before the page is drawn
+    autoHideMenuBar: true, // Windows and Linux: the app has its own menu
     webPreferences: secureWebPreferences(),
   });
   void loadView(win);
@@ -135,6 +136,7 @@ app.on('activate', showApp); // macOS: clicking the app in the Dock
 
 app.whenReady().then(async () => {
   if (!isPrimary) return;
+  nativeTheme.themeSource = 'dark'; // a dark title bar and dark dialogs, like the app itself
   const userDataDir = app.getPath('userData');
   const h = createHandlers({
     settingsFile: join(userDataDir, 'settings.json'),

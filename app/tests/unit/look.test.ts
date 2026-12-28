@@ -1,18 +1,17 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { pathMark } from '../../src/renderer/workshop/path-mark';
 
 const APP = join(__dirname, '..', '..');
 const RENDERER = join(APP, 'src', 'renderer');
 const css = readFileSync(join(RENDERER, 'styles.css'), 'utf8');
 
-const OLD_COLOURS = ['#151b26', '#1d2533', '#2b3546', '#e7eaf0', '#8d97a8', '#f0b54a', '#5a4a2a', '#cdd3dd', '#f5c46b', '#1a1407'];
+const OLD_COLOURS = ['#151b26', '#1d2533', '#2b3546', '#e7eaf0', '#8d97a8', '#f0b54a', '#5a4a2a', '#cdd3dd', '#f5c46b', '#1a1407', '#0a0a0a', '#141414', '#2e2e2e', '#8f8f8f'];
 
 function rootVars(source: string): Record<string, string> {
   const block = /:root\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
   const vars: Record<string, string> = {};
-  for (const m of block.matchAll(/(--[a-z-]+)\s*:\s*([^;]+);/g)) vars[m[1]] = m[2].trim().toLowerCase();
+  for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) vars[m[1]] = m[2].trim().toLowerCase();
   return vars;
 }
 
@@ -46,30 +45,37 @@ function rendererFiles(dir = RENDERER): string[] {
   });
 }
 
-test('the palette is near-black, white and grey', () => {
+test('the palette is a green cutting mat, paper and one yellow', () => {
   expect(rootVars(css)).toMatchObject({
-    '--ink': '#0a0a0a',
-    '--panel': '#141414',
-    '--raise': '#222222',
-    '--line': '#2e2e2e',
-    '--text': '#f2f2f2',
-    '--muted': '#8f8f8f',
-    '--dim': '#5e5e5e',
-    '--error': '#ec7d6e',
+    '--mat': '#12332c',
+    '--well': '#0c2620',
+    '--sheet': '#1a4239',
+    '--raise': '#24564a',
+    '--text': '#eef4ee',
+    '--muted': '#a6c1b6',
+    '--dim': '#7b9a90',
+    '--error': '#ffa08c',
+    '--blade': '#ffd54a',
+    '--paper': '#eaf0e2',
+    '--ink': '#10241f',
   });
   expect(css).toMatch(/color-scheme:\s*dark/);
 });
 
 test('text stays readable on every surface', () => {
   const v = rootVars(css);
-  for (const fg of ['--text', '--muted']) {
-    for (const bg of ['--ink', '--panel', '--raise']) expect(contrast(v[fg], v[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
-  }
-  for (const bg of ['--ink', '--panel']) expect(contrast(v['--error'], v[bg]), `--error on ${bg}`).toBeGreaterThanOrEqual(4.5);
-  expect(contrast('#000000', '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  const readable = (fg: string, surfaces: string[]) => {
+    for (const bg of surfaces) expect(contrast(v[fg], v[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+  };
+  readable('--text', ['--mat', '--well', '--sheet', '--raise']);
+  readable('--muted', ['--mat', '--well', '--sheet']);
+  readable('--error', ['--mat', '--well', '--sheet']);
+  readable('--ink', ['--paper', '--scrap-1', '--scrap-2', '--scrap-3', '--scrap-4']);
+  readable('--ink-muted', ['--paper']);
+  readable('--ink-error', ['--paper']);
 });
 
-test('amber and the old blue-grey colours are gone', () => {
+test('the colours of the earlier looks are gone', () => {
   for (const f of rendererFiles()) {
     const s = readFileSync(f, 'utf8').toLowerCase();
     expect(s, f).not.toContain('amber');
@@ -77,40 +83,33 @@ test('amber and the old blue-grey colours are gone', () => {
   }
 });
 
-test('nothing has rounded corners', () => {
-  for (const m of css.matchAll(/border(-[a-z]+)*-radius:\s*([^;]+);/g)) expect(m[0]).toMatch(/:\s*0;$/);
-  for (const f of rendererFiles()) {
-    for (const m of readFileSync(f, 'utf8').matchAll(/\brx=\{?"?([\d.]+)/g)) expect(Number(m[1]), f).toBe(0);
-  }
-});
-
-test('the main button is white with black text and still dims when disabled', () => {
-  expect(rule(css, 'button.primary')).toMatch(/background:\s*#ffffff/);
-  expect(rule(css, 'button.primary')).toMatch(/color:\s*#000000/);
+test('the main button is paper with dark ink and still dims when disabled', () => {
+  expect(rule(css, 'button.primary')).toMatch(/background:\s*var\(--paper\)/);
+  expect(rule(css, 'button.primary')).toMatch(/color:\s*var\(--ink\)/);
   expect(css).toMatch(/button:disabled\s*\{[^}]*opacity:/);
 });
 
-test('the old highlights still stand out', () => {
-  expect(rule(css, 'mark')).toMatch(/background:\s*var\(--raise\)/);
-});
-
-test('the path marks the current step, finished steps and the rest', () => {
-  expect(pathMark(true, false)).toBe('[-]');
-  expect(pathMark(true, true)).toBe('[-]');
-  expect(pathMark(false, true)).toBe('[x]');
-  expect(pathMark(false, false)).toBe('[ ]');
-});
-
-test('neighbouring token chips are easy to tell apart', () => {
-  expect(rule(css, '.tokens li.even')).toMatch(/background:\s*var\(--line\)/);
-  expect(rule(css, '.tokens li.odd')).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--muted\)/);
-});
-
-test('other buttons are near-black with a thin grey border', () => {
-  expect(rule(css, 'button')).toMatch(/background:\s*var\(--ink\)/);
+test('other buttons lie on the mat with a thin border', () => {
+  expect(rule(css, 'button')).toMatch(/background:\s*var\(--sheet\)/);
   expect(rule(css, 'button')).toMatch(/border:\s*1px solid var\(--line\)/);
 });
 
-test('see-through backgrounds are grey, not tinted', () => {
-  for (const m of css.matchAll(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+)/g)) expect(new Set([m[1], m[2], m[3]]).size, m[0]).toBe(1);
+test('trained words stand out like a highlighter on paper', () => {
+  expect(rule(css, 'mark')).toMatch(/background:\s*var\(--scrap-1\)/);
+  expect(rule(css, 'mark')).toMatch(/color:\s*var\(--ink\)/);
+});
+
+test('the path marks the current step, finished steps and locked ones', () => {
+  expect(css).toMatch(/\.path li\.current::after[^{]*\{[^}]*background:\s*var\(--blade\)/);
+  expect(rule(css, '.path li.done .num')).toMatch(/var\(--paper\)/);
+  expect(rule(css, '.path li.locked :is(.title, .num)')).toMatch(/color:\s*var\(--dim\)/);
+});
+
+test('neighbouring tokens are scraps of different colours', () => {
+  const v = rootVars(css);
+  expect(rule(css, '.tokens .tok')).toMatch(/background:\s*var\(--scrap-1\)/);
+  expect(rule(css, '.tokens li:nth-child(4n + 2) .tok')).toMatch(/background:\s*var\(--scrap-2\)/);
+  expect(rule(css, '.tokens li:nth-child(4n + 3) .tok')).toMatch(/background:\s*var\(--scrap-3\)/);
+  expect(rule(css, '.tokens li:nth-child(4n) .tok')).toMatch(/background:\s*var\(--scrap-4\)/);
+  expect(new Set([1, 2, 3, 4].map((n) => v[`--scrap-${n}`])).size).toBe(4);
 });

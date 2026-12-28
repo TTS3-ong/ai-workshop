@@ -14,44 +14,45 @@ test('the launcher has the new look', async () => {
         const s = getComputedStyle(e);
         return { font: s.fontFamily, bg: s.backgroundColor, color: s.color, radius: s.borderRadius };
       });
-  expect((await style('html')).bg).toBe('rgb(10, 10, 10)');
-  expect((await style('h1')).font).toMatch(/^"?IBM Plex Mono/);
-  expect((await style('.tagline')).font).toMatch(/^"?IBM Plex Sans/);
-  expect(await install.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?IBM Plex Mono/);
+  expect((await style('html')).bg).toBe('rgb(18, 51, 44)');
+  expect((await style('h1')).font).toMatch(/^"?Spline Sans Variable/);
+  expect((await style('.tagline')).font).toMatch(/^"?Spline Sans Variable/);
+  expect(await install.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?Spline Sans Variable/);
   expect(
     await install.evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, getComputedStyle(e).borderRadius]),
-  ).toEqual(['rgb(255, 255, 255)', 'rgb(0, 0, 0)', '0px']);
-  expect(await launcher.evaluate(() => document.fonts.check('600 16px "IBM Plex Mono"'))).toBe(true);
-  // Text areas and explanations inside labels keep the reading font, whatever rule comes later.
+  ).toEqual(['rgb(234, 240, 226)', 'rgb(16, 36, 31)', '7px']);
+  expect(await launcher.evaluate(() => document.fonts.check('600 16px "Spline Sans Variable"', 'Workshop'))).toBe(true);
+  // Text for the model is set in the typewriter font, everything else in the reading font.
   const fonts = await launcher.evaluate(() => {
     const box = document.createElement('div');
     box.innerHTML =
-      '<label class="field"><span>Prompt</span><textarea></textarea></label>' +
+      '<label class="field"><span>Prompt</span><textarea class="on-paper"></textarea></label>' +
       '<label class="check"><input type="checkbox"><span><span class="muted">Fewer characters to learn.</span></span></label>' +
       '<button class="choice"><span>Open model</span> <span class="muted">A small model others pretrained</span></button>';
     document.body.append(box);
     const f = (sel: string) => getComputedStyle(box.querySelector(sel)!).fontFamily;
-    const out = [f('textarea'), f('.check .muted'), f('.choice .muted'), f('.field > span')];
+    const out = [f('.check .muted'), f('.choice .muted'), f('.field > span'), f('textarea')];
     box.remove();
     return out;
   });
-  expect(fonts.slice(0, 3).every((x) => /^"?IBM Plex Sans/.test(x))).toBe(true);
-  expect(fonts[3]).toMatch(/^"?IBM Plex Mono/);
+  expect(fonts.slice(0, 3).every((x) => /^"?Spline Sans Variable/.test(x))).toBe(true);
+  expect(fonts[3]).toMatch(/^"?Spline Sans Mono Variable/);
   await app.close();
 });
 
-test('the launcher name types out and then stays', async () => {
+test('the launcher name is cut into three pieces, and reads as one name', async () => {
   const { app, launcher } = await launchApp();
-  await expect(launcher.getByRole('heading', { name: 'AI Workshop' })).toBeVisible({ timeout: 30_000 });
-  await expect(launcher.locator('h1 .typed')).toHaveText('AI Workshop', { timeout: 3_000 });
+  await expect(launcher.getByRole('heading', { name: 'AI Workshop', exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(launcher.locator('h1 .piece')).toHaveText(['AI', 'Work', 'shop']);
   await app.close();
 });
 
-test('with reduced motion the full name shows at once', async () => {
+test('with reduced motion the launcher and its name show at once', async () => {
   const { app, launcher } = await launchApp();
   await launcher.emulateMedia({ reducedMotion: 'reduce' });
   await launcher.reload();
-  await expect(launcher.locator('h1 .typed')).toHaveText('AI Workshop', { timeout: 500 });
-  expect(await launcher.locator('h1 .cursor').evaluate((e) => getComputedStyle(e).animationName)).toBe('none');
+  await expect(launcher.locator('h1 .piece')).toHaveCount(3, { timeout: 5_000 });
+  const names = await launcher.evaluate(() => ['.launcher', 'h1 .piece'].map((s) => getComputedStyle(document.querySelector(s)!).animationName));
+  expect(names).toEqual(['none', 'none']);
   await app.close();
 });

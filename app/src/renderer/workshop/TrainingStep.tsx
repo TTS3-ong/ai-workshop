@@ -92,7 +92,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
   }
 
   return (
-    <div className="card">
+    <section className="group form">
       <h3>Train {modelName}</h3>
       <label className="field">
         <span>Name</span>
@@ -127,7 +127,7 @@ function StartForm({ draft, onStarted }: { draft: Draft; onStarted: (id: string)
           {busy ? 'Starting…' : 'Start training'}
         </button>
       </div>
-    </div>
+    </section>
   );
 }
 

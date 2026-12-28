@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { drawFrom } from '../motion';
-import { makeScale, scaleSeries, type Point } from './chart';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { nearest, scaleSeries, type Pad, type Point } from './chart';
 
 export interface ChartSeries {
   name: string;
@@ -8,65 +7,63 @@ export interface ChartSeries {
   points: Point[];
 }
 
-/** Series colours from the dataviz dark categorical order, checked against the #141414 panel. */
+/** Series colours in the dataviz categorical order, checked against the chart's surface (--well). */
 export const SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 
-const WIDTH = 640;
-const PAD = 40;
+const PAD: Pad = { left: 46, right: 14, top: 12, bottom: 40 };
 
 function fmt(n: number): string {
   if (Math.abs(n) >= 1000) return `${Math.round(n / 100) / 10}k`;
   return String(Math.round(n * 1000) / 1000);
 }
 
-export function LossChart({
+/** How wide the chart is drawn, so its text keeps its size at every window width. */
+function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(640);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const measure = () => setWidth(Math.max(240, Math.round(el.clientWidth)));
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+export const LossChart = memo(function LossChart({
   series,
-  height = 260,
+  height = 300,
   tour,
   label = 'Loss',
+  xEnd,
 }: {
   series: ChartSeries[];
   height?: number;
   tour?: string;
   /** What the y axis shows. */
   label?: string;
+  /** The step the x axis reaches at least. */
+  xEnd?: number;
 }) {
-  const svgRef = useRef<SVGSVGElement>(null);
+  const [plot, width] = useWidth();
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const { paths, xTicks, yTicks } = scaleSeries(series, WIDTH, height, PAD);
-  const sc = makeScale(series, WIDTH, height, PAD);
-  const allX = [...new Set(series.flatMap((s) => s.points.map((p) => p.x)))].sort((a, b) => a - b);
-  const empty = allX.length === 0;
+  const { paths, xTicks, yTicks, scale } = useMemo(() => scaleSeries(series, width, height, PAD, xEnd), [series, width, height, xEnd]);
+  const empty = series.every((s) => s.points.length === 0);
 
-  // Each line draws in its new part: start the dash offset at the added length, then let CSS move it to 0.
-  const pathEls = useRef(new Map<string, SVGPathElement>());
-  const drawn = useRef(new Map<string, number>());
-  useLayoutEffect(() => {
-    const seen = new Set<string>();
-    for (const s of series) {
-      const el = pathEls.current.get(s.name);
-      if (!el) continue;
-      seen.add(s.name);
-      const length = el.getTotalLength();
-      el.style.strokeDasharray = `${length} ${length}`;
-      el.style.transition = 'none';
-      el.style.strokeDashoffset = String(drawFrom(drawn.current.get(s.name) ?? 0, length));
-      void el.getBoundingClientRect(); // apply the start offset before the transition comes back
-      el.style.transition = '';
-      el.style.strokeDashoffset = '0';
-      drawn.current.set(s.name, length);
-    }
-    for (const name of [...drawn.current.keys()]) if (!seen.has(name)) drawn.current.delete(name);
-  }, [series, paths.join('|')]);
-
+  /** Every step that has a point. Only made when the mouse is over the chart. */
+  const steps = useRef<{ of: ChartSeries[]; xs: number[] } | null>(null);
   function onMove(ev: React.MouseEvent<SVGSVGElement>) {
-    const svg = svgRef.current;
-    if (!svg || empty) return;
-    const box = svg.getBoundingClientRect();
-    const px = ((ev.clientX - box.left) / box.width) * WIDTH;
-    let best = allX[0];
-    for (const x of allX) if (Math.abs(sc.x(x) - px) < Math.abs(sc.x(best) - px)) best = x;
-    setHoverX(best);
+    if (empty) return;
+    if (steps.current?.of !== series) {
+      const xs = [...new Set(series.flatMap((s) => s.points.map((p) => p.x)))].sort((a, b) => a - b);
+      steps.current = { of: series, xs };
+    }
+    const px = ev.clientX - ev.currentTarget.getBoundingClientRect().left;
+    const from = scale.x(0);
+    const perStep = scale.x(1) - from;
+    setHoverX(nearest(steps.current.xs, (px - from) / perStep));
   }
 
   const hovered =
@@ -75,7 +72,8 @@ export function LossChart({
       : series
           .map((s) => ({ s, p: s.points.find((p) => p.x === hoverX && Number.isFinite(p.y)) }))
           .filter((h): h is { s: ChartSeries; p: Point } => h.p !== undefined);
-  const tipLeft = hoverX !== null && sc.x(hoverX) > WIDTH / 2;
+  const tipX = hoverX === null ? 0 : scale.x(hoverX);
+  const bottom = height - PAD.bottom;
 
   return (
     <figure className="loss-chart" data-tour={tour}>
@@ -89,10 +87,11 @@ export function LossChart({
           ))}
         </ul>
       )}
-      <div className="plot">
+      <div className="plot" ref={plot} style={{ height }}>
         <svg
-          ref={svgRef}
-          viewBox={`0 0 ${WIDTH} ${height}`}
+          viewBox={`0 0 ${width} ${height}`}
+          width={width}
+          height={height}
           role="img"
           aria-label={`${label} by step`}
           onMouseMove={onMove}
@@ -100,43 +99,47 @@ export function LossChart({
         >
           {yTicks.map((t) => (
             <g key={`y${t}`}>
-              <line className="grid" x1={PAD} x2={WIDTH - PAD} y1={sc.y(t)} y2={sc.y(t)} />
-              <text className="tick" x={PAD - 6} y={sc.y(t)} textAnchor="end" dominantBaseline="middle">
+              <line className="grid" x1={PAD.left} x2={width - PAD.right} y1={scale.y(t)} y2={scale.y(t)} />
+              <text className="tick" x={PAD.left - 8} y={scale.y(t)} textAnchor="end" dominantBaseline="middle">
                 {fmt(t)}
               </text>
             </g>
           ))}
           {!empty &&
             xTicks.map((t) => (
-              <text key={`x${t}`} className="tick" x={sc.x(t)} y={height - PAD + 16} textAnchor="middle">
-                {fmt(t)}
-              </text>
+              <g key={`x${t}`}>
+                <line className="axis" x1={scale.x(t)} x2={scale.x(t)} y1={bottom} y2={bottom + 5} />
+                <text className="tick" x={scale.x(t)} y={bottom + 18} textAnchor="middle">
+                  {fmt(t)}
+                </text>
+              </g>
             ))}
-          <line className="axis" x1={PAD} x2={WIDTH - PAD} y1={height - PAD} y2={height - PAD} />
-          <text className="axis-label" x={WIDTH / 2} y={height - 4} textAnchor="middle">
+          <line className="axis" x1={PAD.left} x2={width - PAD.right} y1={bottom} y2={bottom} />
+          <text className="axis-label" x={(PAD.left + width - PAD.right) / 2} y={height - 5} textAnchor="middle">
             Step
           </text>
-          <text className="axis-label" transform={`translate(12 ${height / 2}) rotate(-90)`} textAnchor="middle">
+          <text className="axis-label" transform={`translate(12 ${(PAD.top + bottom) / 2}) rotate(-90)`} textAnchor="middle">
             {label}
           </text>
           {series.map((s, i) => (
             <path
               key={s.name}
-              ref={(el) => {
-                if (el) pathEls.current.set(s.name, el);
-                else pathEls.current.delete(s.name);
-              }}
               className="series"
               d={paths[i]}
-              fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round">
+              fill="none"
+              stroke={s.color}
+              strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            >
               <title>{s.name}</title>
             </path>
           ))}
           {hoverX !== null && (
             <g className="crosshair">
-              <line x1={sc.x(hoverX)} x2={sc.x(hoverX)} y1={PAD} y2={height - PAD} />
+              <line x1={tipX} x2={tipX} y1={PAD.top} y2={bottom} />
               {hovered.map(({ s, p }) => (
-                <circle key={s.name} cx={sc.x(p.x)} cy={sc.y(p.y)} r={4} fill={s.color} stroke="var(--panel)" strokeWidth={2} />
+                <circle key={s.name} cx={tipX} cy={scale.y(p.y)} r={4} fill={s.color} stroke="var(--well)" strokeWidth={2} />
               ))}
             </g>
           )}
@@ -145,11 +148,7 @@ export function LossChart({
           <div
             className="chart-tip"
             role="status"
-            style={
-              tipLeft
-                ? { right: `${100 - (sc.x(hoverX) / WIDTH) * 100}%`, marginRight: 12 }
-                : { left: `${(sc.x(hoverX) / WIDTH) * 100}%`, marginLeft: 12 }
-            }
+            style={tipX > width / 2 ? { right: width - tipX + 12 } : { left: tipX + 12 }}
           >
             <div className="tip-step">Step {hoverX}</div>
             {hovered.map(({ s, p }) => (
@@ -164,4 +163,4 @@ export function LossChart({
       </div>
     </figure>
   );
-}
+});
