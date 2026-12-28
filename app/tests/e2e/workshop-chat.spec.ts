@@ -60,6 +60,7 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
   const first = w.getByRole('list', { name: 'Conversation' });
   await expect(first.locator('li.user')).toHaveText('Hello');
   await expect(replies(first)).toHaveCount(1, { timeout: 60_000 });
+  await expect(w.locator('.path li.done .title')).toHaveText(['Chat']);
   expect(await w.evaluate(() => (window as unknown as { switchable: boolean }).switchable)).toBe(false);
   await expect(w.getByLabel('Bot', { exact: true })).toBeEnabled();
 

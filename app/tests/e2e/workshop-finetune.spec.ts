@@ -62,6 +62,7 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
   await w.getByRole('button', { name: 'Start fine-tuning' }).click();
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
   await expect(progress(w)).toContainText('Step 30 of 30');
+  await expect(w.locator('.path li.done .title').last()).toHaveText('Chat fine-tuning');
   // Both lines are still there after another page was open.
   await nav(w).getByRole('button', { name: /^1 Data/ }).click();
   await openFinetune(w);
