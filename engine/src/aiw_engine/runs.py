@@ -92,14 +92,14 @@ class Run:
 
     # --- curves and samples -----------------------------------------------
     def _append(self, file: str, rec: dict) -> None:
-        with open(self.dir / file, "a", encoding="utf-8") as f:
+        with _retried(lambda: open(self.dir / file, "a", encoding="utf-8")) as f:
             f.write(json.dumps(rec) + "\n")
 
     def _read(self, file: str) -> list[dict]:
         path = self.dir / file
         if not path.exists():
             return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [json.loads(line) for line in _retried(lambda: path.read_text(encoding="utf-8")).splitlines() if line.strip()]
 
     def append_metric(self, rec: dict) -> None:
         self._append("metrics.jsonl", rec)
@@ -137,7 +137,7 @@ class Run:
             return None
         # Read the bytes in one go, so the file is open only briefly (on Windows an
         # open file blocks the trainer from replacing it).
-        data = self.checkpoint_path.read_bytes()
+        data = _retried(self.checkpoint_path.read_bytes)
         # weights_only=False: these files are written by this app only.
         return torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
 
@@ -146,7 +146,7 @@ class Run:
 
         The optimizer state, several times the model's size, stays on disk.
         """
-        return torch.load(self.checkpoint_path, map_location="cpu", weights_only=False, mmap=True)
+        return _retried(lambda: torch.load(self.checkpoint_path, map_location="cpu", weights_only=False, mmap=True))
 
 
 class RunStore:
@@ -176,7 +176,7 @@ class RunStore:
 
     def get(self, run_id: str) -> Run:
         d = self.root / run_id
-        if "/" in run_id or "\\" in run_id or not (d / "run.json").is_file():
+        if "/" in run_id or "\\" in run_id or not _retried((d / "run.json").is_file):
             raise KeyError(run_id)
         return Run(d)
 

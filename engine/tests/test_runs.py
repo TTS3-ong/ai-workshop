@@ -117,22 +117,72 @@ print((most_memory() - before) // 1024**2)
     assert grown_mb < 100, f"loading the weights grew memory by {grown_mb} MB"
 
 
-def test_reading_a_run_waits_while_windows_has_the_file_locked(tmp_path, monkeypatch):
+def test_a_locked_file_is_tried_again(tmp_path, monkeypatch):
+    """Windows refuses to open a file for a moment while it is replaced or scanned for viruses."""
+    import builtins
+    import io
+
     import aiw_engine.runs as runs
 
     store = runs.RunStore(tmp_path / "runs")
-    rid = store.create("locked", {}).id
+    run = store.create("locked", {})
+    run.append_metric({"step": 1})
+    run.save_checkpoint({"step": 1, "model": {}})
     monkeypatch.setattr(runs, "RETRY_DELAY", 0)
-    refusals = [PermissionError(13, "Permission denied")] * 3
-    real = Path.read_text
+    real, refused = io.open, {}
 
-    def read_text(self, *a, **k):
-        if self.name == "run.json" and refusals:
-            raise refusals.pop()
-        return real(self, *a, **k)
+    def locked_at_first(file, *a, **k):
+        name = str(file)
+        if name.startswith(str(tmp_path)) and refused.setdefault(name, 0) < 2:
+            refused[name] += 1
+            raise PermissionError(13, "Permission denied", name)
+        return real(file, *a, **k)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
-    assert store.get(rid).name == "locked" and not refusals
+    monkeypatch.setattr(io, "open", locked_at_first)
+    monkeypatch.setattr(builtins, "open", locked_at_first)
+    assert store.get(run.id).name == "locked"
+    assert run.metrics() == [{"step": 1}]
+    assert run.load_checkpoint()["step"] == 1
+    refused.clear()
+    run.append_metric({"step": 2})
+    refused.clear()
+    assert run.load_weights()["step"] == 1
+    assert [m["step"] for m in run.metrics()] == [1, 2]
+
+
+def test_a_run_can_be_read_all_the_time_while_it_is_written(tmp_path):
+    import threading
+    import time
+
+    store = RunStore(tmp_path)
+    run = store.create("busy", {})
+    done, problems = threading.Event(), []
+
+    def read():
+        while not done.is_set():
+            try:
+                seen = store.get(run.id)
+                seen.metrics()
+                seen.samples()
+                seen.load_checkpoint()
+            except Exception as exc:  # noqa: BLE001 - whatever goes wrong is the finding
+                problems.append(exc)
+            time.sleep(0.003)
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        for step in range(60):
+            run.set_status("running")
+            run.append_metric({"step": step})
+            run.append_sample({"step": step, "text": "x"})
+            run.save_checkpoint({"step": step})
+            run.truncate_after(step)
+    finally:
+        done.set()
+        reader.join()
+    assert problems == []
+    assert len(run.metrics()) == 60
 
 
 def test_runs_made_in_the_same_moment_keep_their_order(tmp_path, monkeypatch):

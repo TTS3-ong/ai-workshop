@@ -47,3 +47,21 @@ jobs:
       - name: End-to-end tests
         if: ${{ !cancelled() }}
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run e2e -- --trace off
+
+  again: # TEMPORARY: find failures that only happen now and then
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3, 4, 5]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/fetch-uv.mjs
+        working-directory: app
+        shell: pwsh
+      - run: ../app/vendor/uv/uv sync --locked
+        working-directory: engine
+        shell: bash
+      - run: ../app/vendor/uv/uv run --locked pytest -q && ../app/vendor/uv/uv run --locked pytest -q
+        working-directory: engine
+        shell: bash
