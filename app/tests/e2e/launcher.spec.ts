@@ -90,6 +90,7 @@ test('an engine of another version is updated from the engine step', async () =>
 const AMD_XTX = { kind: 'amd', name: 'AMD Radeon RX 7900 XTX', vramBytes: 25753026560, driverVersion: null, gfxTarget: 'gfx1100' };
 
 test("a fresh machine with an AMD card gets AMD's PyTorch", async () => {
+  test.skip(process.platform === 'darwin', 'Apple Silicon Macs have no AMD cards: the app never looks for one there');
   const { app, launcher } = await launchApp({ AIW_E2E_GPU: JSON.stringify(AMD_XTX) });
   await expect(launcher.getByText('First-time setup')).toBeVisible({ timeout: 30_000 });
   await expect(launcher.getByText('AMD Radeon RX 7900 XTX with 24.0 GB of video memory')).toBeVisible();
@@ -98,6 +99,7 @@ test("a fresh machine with an AMD card gets AMD's PyTorch", async () => {
 });
 
 test('an unsupported AMD card is shown and the CPU is used', async () => {
+  test.skip(process.platform === 'darwin', 'Apple Silicon Macs have no AMD cards: the app never looks for one there');
   const rx580 = { ...AMD_XTX, name: 'Radeon RX 580', vramBytes: 8589934592, gfxTarget: null };
   const { app, launcher } = await launchApp({ AIW_E2E_GPU: JSON.stringify(rx580) });
   await expect(
@@ -108,6 +110,7 @@ test('an unsupported AMD card is shown and the CPU is used', async () => {
 });
 
 test('an engine installed for the CPU offers Use my GPU', async () => {
+  test.skip(process.platform === 'darwin', 'Apple Silicon Macs have no AMD cards: the app never looks for one there');
   const userData = mkdtempSync(join(tmpdir(), 'aiw-e2e-'));
   const engineDir = join(userData, 'data', 'engine');
   const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');
@@ -129,6 +132,7 @@ test('an engine installed for the CPU offers Use my GPU', async () => {
 });
 
 test('a failed AMD setup offers the processor (CPU) instead', async () => {
+  test.skip(process.platform === 'darwin', 'Apple Silicon Macs have no AMD cards: the app never looks for one there');
   const userData = mkdtempSync(join(tmpdir(), 'aiw-e2e-'));
   const engineDir = join(userData, 'data', 'engine');
   const python = process.platform === 'win32' ? join(engineDir, '.venv', 'Scripts', 'python.exe') : join(engineDir, '.venv', 'bin', 'python');

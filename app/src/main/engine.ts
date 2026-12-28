@@ -87,7 +87,7 @@ export class EngineProcess {
     };
     child.stdout?.on('data', onData);
     child.stderr?.on('data', onData);
-    this.exited = new Promise((resolve) => {
+    const exited = new Promise<void>((resolve) => {
       child.on('error', (err) => {
         this.log.push(`Could not start the engine: ${err.message}`);
       });
@@ -99,10 +99,14 @@ export class EngineProcess {
         resolve();
       });
     });
+    this.exited = exited;
 
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 60_000);
     while (Date.now() < deadline) {
-      if (this.child !== child || this.stopping) return this.state; // exited or stopped during start
+      if (this.child !== child || this.stopping) {
+        await exited; // exited or stopped during start; the state is final once the process has ended
+        return this.state;
+      }
       try {
         const r = await fetch(this.url('/health'), { headers: { 'X-AIW-Token': this.token } });
         if (r.ok && !this.stopping) {

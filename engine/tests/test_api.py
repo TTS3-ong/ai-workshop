@@ -353,10 +353,13 @@ def test_stale_running_status_becomes_paused_on_restart(tmp_path):
 def test_closing_the_app_saves_progress(tmp_path):
     # Review #10c: a normal shutdown stops training through the checkpointing stop path.
     with TestClient(create_app(tmp_path), base_url=BASE) as c:
-        rid = c.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4})).json()["id"]
+        train = {"max_steps": 100000, "batch_size": 4, "eval_every": 2, "eval_batches": 1}
+        rid = c.post("/runs", json=run_body(train=train)).json()["id"]
         c.post(f"/runs/{rid}/start")
-        wait_status(c, rid, "running")
-        time.sleep(0.5)
+        deadline = time.time() + 60
+        while not any(m["step"] > 0 for m in c.get(f"/runs/{rid}").json()["metrics"]):  # it has learned something
+            assert time.time() < deadline
+            time.sleep(0.05)
     from aiw_engine.runs import RunStore
 
     run = RunStore(tmp_path / "runs").get(rid)
@@ -550,9 +553,10 @@ def tiny_model_files(tmp_path_factory):
 
 
 @pytest.fixture
-def open_client(tmp_path, tiny_model_files):
+def open_client(tmp_path, tiny_model_files, monkeypatch):
     import shutil
 
+    monkeypatch.setenv("AIW_TEST_RAM_BYTES", str(16 * 1024**3))  # the card must fit on a small test machine too
     shutil.copytree(tiny_model_files, tmp_path / "models" / "smollm2-135m")
     with TestClient(create_app(tmp_path), base_url=BASE) as c:
         yield c
@@ -785,3 +789,27 @@ def test_a_new_run_starts_with_the_ids_made_when_it_was_created(client, monkeypa
     client.post(f"/runs/{rid}/start")
     wait_status(client, rid, "finished")
     assert len(calls) == 3
+
+
+def test_the_next_run_can_start_as_soon_as_one_shows_finished(client, monkeypatch):
+    # "Finished" shows a moment before the training thread has freed its memory.
+    import aiw_engine.api as api
+
+    monkeypatch.setattr(api, "release_device_memory", lambda: time.sleep(1))
+    first, second, third = (
+        client.post("/runs", json=run_body(train={"max_steps": 2, "batch_size": 4})).json()["id"] for _ in range(3)
+    )
+    assert client.post(f"/runs/{first}/start").status_code == 200
+    wait_status(client, first, "finished")
+    assert client.post(f"/runs/{second}/start").status_code == 200
+    wait_status(client, second, "finished")
+    assert client.post(f"/runs/{third}/start").status_code == 200
+
+
+def test_a_started_run_shows_running_at_once_and_blocks_others(client):
+    a, b = (client.post("/runs", json=run_body(train={"max_steps": 100000, "batch_size": 4})).json()["id"] for _ in range(2))
+    assert client.post(f"/runs/{a}/start").status_code == 200
+    assert client.get(f"/runs/{a}").json()["status"] == "running"
+    began = time.time()
+    assert client.post(f"/runs/{b}/start").status_code == 409
+    assert time.time() - began < 5

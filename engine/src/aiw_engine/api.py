@@ -492,6 +492,7 @@ def create_app(
                 "total_seconds": None,
                 "fit": fit.to_dict(),
             }
+        wait_for_ending_run()
         if not manager.device_lock.acquire(blocking=False):
             raise ApiError(409, "The GPU/CPU is busy. Try again in a moment.")
         try:
@@ -621,11 +622,15 @@ def create_app(
         run = get_run(run_id)
         return json_safe({**listed(run), "metrics": run.metrics(), "samples": run.samples()})
 
+    def wait_for_ending_run() -> None:
+        """A run shows as paused or finished a moment before its trainer thread has freed its memory."""
+        if manager.busy() and (manager.stop_event.is_set() or store.get(manager.run_id).status != "running"):
+            manager.thread.join(10)
+
     @app.post("/runs/{run_id}/start")
     def start_run(run_id: str):
         run = get_run(run_id)
-        if manager.busy() and manager.stop_event.is_set():
-            manager.thread.join(10)  # paused, but the trainer thread is still freeing its memory
+        wait_for_ending_run()
         if manager.busy():
             raise ApiError(409, "Another run is already training. Stop it first.")
         if run.status == "finished":
@@ -714,6 +719,7 @@ def create_app(
                     _free_gpu_cache()
                     raise ApiError(409, f"Not enough memory to load this model. {OOM_SUGGESTION}") from None
                 raise
+            run.set_status("running")  # before the thread starts: from here on, any other status means it is ending
             manager.start(trainer)
         finally:
             manager.device_lock.release()

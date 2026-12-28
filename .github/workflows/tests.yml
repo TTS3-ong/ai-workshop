@@ -30,6 +30,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - run: npm run fetch-uv
+        shell: pwsh # Git Bash's tar can't unpack the .zip for Windows
       - name: Install the engine for the tests
         working-directory: engine
         run: ../app/vendor/uv/uv sync --locked
