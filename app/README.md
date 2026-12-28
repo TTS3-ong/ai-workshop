@@ -54,6 +54,6 @@ For each release:
 
    Without a local clone, open the repository's **Actions** tab, choose **Release**, then **Run workflow** on `main`. It uses the version in `app/package.json` and creates the tag when the release is published.
 
-3. The workflow checks that the tag matches `app/package.json`, creates a draft release, builds the Windows, macOS and Linux installers, and publishes the release once all three are uploaded. If a build fails, the draft stays unpublished.
+3. The workflow runs all tests on Windows, macOS and Linux (`.github/workflows/tests.yml`). If they pass, it checks that the tag matches `app/package.json`, creates a draft release and builds the three installers. Each built app is then started and sets up its engine. The release is published only if all of that works; otherwise the draft stays unpublished.
 
 The installers appear at <https://github.com/TTS3-ong/ai-workshop/releases/latest>. Installed apps find the new version there when they start.

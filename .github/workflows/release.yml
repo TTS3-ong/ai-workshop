@@ -1,7 +1,8 @@
 name: Release
 
-# Pushing a tag v<version>, or "Run workflow" in the Actions tab, builds the installers and publishes them
-# as a release of this repository. Run from the Actions tab, the tag v<version> is created when the release is published.
+# Pushing a tag v<version>, or "Run workflow" in the Actions tab, runs all tests, builds the installers and
+# publishes them as a release of this repository. Nothing is published unless every test passes on every system
+# and each built app starts and sets up its engine. Run from the Actions tab, the tag v<version> is created when the release is published.
 on:
   push:
     tags: ['v*']
@@ -14,7 +15,13 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   draft:
+    needs: tests
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -40,9 +47,10 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: windows-latest, platform: win }
-          - { os: macos-latest, platform: mac }
-          - { os: ubuntu-latest, platform: linux }
+          # torch: where the app itself gets PyTorch on a computer without a graphics card
+          - { os: windows-latest, platform: win, torch: 'https://download.pytorch.org/whl/cpu' }
+          - { os: macos-latest, platform: mac, torch: 'https://pypi.org/simple' }
+          - { os: ubuntu-latest, platform: linux, torch: 'https://download.pytorch.org/whl/cpu' }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -61,6 +69,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --${{ matrix.platform }} --publish always
+      - name: Start the built app and let it install its engine
+        shell: bash
+        env:
+          AIW_E2E_PACKAGED: '1'
+          AIW_E2E_INSTALL: '1'
+          AIW_TORCH_INDEX_URL: ${{ matrix.torch }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run e2e -- --trace off packaged
 
   publish:
     needs: [draft, build]
