@@ -25,13 +25,17 @@ from .arithmetic import ARITHMETIC_DATASETS
 from .benchmark import estimate_duration, suggested_steps
 from .chat import (
     END,
+    EVERYDAY,
     ChatExamples,
     chat_prompt,
     clean_for_chat,
     drop_unknown,
     list_chat_datasets,
     load_conversations,
+    readable,
+    recent,
     render,
+    room_for_prompt,
     write_reply,
 )
 from .grow import grow_state, growth_problem
@@ -207,12 +211,17 @@ class ChatBody(BaseModel):
     top_k: int | None = Field(default=40, ge=1)
 
 
-def finetune_train(train: TrainSpec, conversations: int, lr: float, batch_size: int) -> TrainConfig:
+# Answering and following instructions are new skills for a model that only ever continued text. With many varied
+# conversations it can learn them with big nudges; with few it would only learn them by heart.
+EVERYDAY_LR, EVERYDAY_STEPS = 6e-4, 4500
+
+
+def finetune_train(train: TrainSpec, conversations: int, lr: float, batch_size: int, most_steps: int = 2000) -> TrainConfig:
     """Fine-tuning settings: the user's values, with the plan's defaults for the rest."""
     t = train.model_dump(exclude_none=True)
     t.setdefault("learning_rate", lr)
     t.setdefault("batch_size", batch_size)
-    t.setdefault("max_steps", min(2000, max(100, round(3 * conversations / t["batch_size"]))))
+    t.setdefault("max_steps", min(most_steps, max(100, round(3 * conversations / t["batch_size"]))))
     t.setdefault("warmup_steps", min(100, t["max_steps"] // 10))
     return TrainConfig.from_dict(t)
 
@@ -671,7 +680,8 @@ def create_app(
         if kind in ("chat", "practice"):
             cfg = ModelConfig.from_dict(s["model"])
             if kind == "chat":
-                examples = ChatExamples(load_conversations(s["dataset"], data_dir), tok, cfg.block_size, tc.seed,
+                convs = readable(s["dataset"], load_conversations(s["dataset"], data_dir), tok, s.get("clean"))
+                examples = ChatExamples(convs, tok, cfg.block_size, tc.seed,
                                         clean=s.get("clean"))
             parent = None
             if not run.checkpoint_path.exists():
@@ -948,6 +958,7 @@ def create_app(
             clean = run.settings.get("clean")
         else:
             raise ApiError(400, "Choose a model to preview the conversations with.")
+        convs = readable(body.source, convs, tok, clean)
         examples = ChatExamples(convs, tok, block_size, clean=clean)
         shown = [
             [{"text": drop_unknown(clean_for_chat(text, clean), tok)[0], "trained": trained_} for text, trained_ in render(c)]
@@ -1036,9 +1047,10 @@ def create_app(
             raise ApiError(400, "Fine-tune open models in the open-model track.")
         tok = load_tokenizer(parent.dir / "tokenizer.json")
         cfg = ModelConfig.from_dict(ps["model"])
-        convs = load_conversations(body.dataset, data_dir)
+        convs = readable(body.dataset, load_conversations(body.dataset, data_dir), tok, ps.get("clean"))
         ChatExamples(convs, tok, cfg.block_size, clean=ps.get("clean"))  # surface data problems now, not at start
-        tc = finetune_train(body.train, len(convs), 1e-4, min(int(ps["train"]["batch_size"]), 16))
+        lr, most_steps = (EVERYDAY_LR, EVERYDAY_STEPS) if body.dataset == EVERYDAY else (1e-4, 2000)
+        tc = finetune_train(body.train, len(convs), lr, min(int(ps["train"]["batch_size"]), 16), most_steps)
         fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
@@ -1105,7 +1117,9 @@ def create_app(
         history = [m.model_dump() for m in body.messages[:-1]]
         try:
             model, tok = load_for_generation(run, device)
-            prompt = clean_for_chat(chat_prompt(history, body.messages[-1].content), run.settings.get("clean"))
+            message = body.messages[-1].content
+            history = recent(history, message, tok, room_for_prompt(model.block_size, body.max_new_tokens))
+            prompt = clean_for_chat(chat_prompt(history, message), run.settings.get("clean"))
             reply = write_reply(model, tok, prompt,
                                 body.max_new_tokens, body.temperature, body.top_k, device)
         except Exception as exc:

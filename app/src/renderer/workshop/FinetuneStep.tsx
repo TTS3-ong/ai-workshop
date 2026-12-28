@@ -9,7 +9,7 @@ import { useDraft } from './context';
 import { errorOf, LiveRun } from './LiveRun';
 import { FitLine } from './ModelStep';
 import { StepFrame } from './StepFrame';
-import { finetuneSteps, schedule } from './training';
+import { EVERYDAY, finetuneSteps, schedule } from './training';
 
 const MAX_STEPS = 10_000_000;
 
@@ -35,7 +35,7 @@ const learn = (
     <p>
       <strong>Pretraining</strong> is what step 4 did: the model read lots of text and learned how language goes. It can continue any
       text, but it doesn't know it should answer you. <strong>Fine-tuning</strong> is a short extra training on examples of the behaviour you
-      want, here conversations. It uses a lower learning rate (smaller nudges to the weights), so the model keeps what it already knew.
+      want, here conversations. The model starts from what it already knew, so it needs far fewer steps than learning everything anew.
     </p>
     <p>Every conversation is written out in one plain format, the same one the Chat step uses later:</p>
     <ChatFormatDiagram />
@@ -44,8 +44,9 @@ const learn = (
       answer rather than to ask. The blank line at the end teaches it when to stop.
     </p>
     <p>
-      A tiny model learns the shape of a conversation long before it says anything sensible: expect turns that look right with words
-      that don't make sense yet.
+      A small model can only talk about what it has read. The <strong>everyday conversations</strong> use simple words and small tasks: chat a
+      little, tell a story, make a list, spell a word. Questions about the wide world, like those in Dolly, need a much bigger model:
+      a small one answers them with words that don't make sense.
     </p>
     <p>
       An <strong>open model</strong> was pretrained by others on billions of words, far more than a home computer could read. Fine-tuning
@@ -194,7 +195,7 @@ export function FinetuneForm(props: {
   const [name, setName] = useState(props.defaultName);
   const [steps, setSteps] = useState<string | null>(null); // null: follow the default
   const [batch, setBatch] = useState(String(props.defaultBatch));
-  const [lr, setLr] = useState(props.defaultLr);
+  const [lrTyped, setLr] = useState<string | null>(null); // null: follow the default
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const created = useRef<{ id: string; key: string } | null>(null);
@@ -202,13 +203,16 @@ export function FinetuneForm(props: {
   useEffect(() => {
     setName(props.defaultName);
     setBatch(String(props.defaultBatch));
-    setLr(props.defaultLr);
+    setLr(null);
     setSteps(null);
   }, [props.defaultName, props.defaultBatch, props.defaultLr]);
 
+  // A model trained here learns to answer from the everyday conversations; an open model already knows more than they teach.
+  const everyday = dataset?.source === EVERYDAY.source && 'run_id' in props.target;
+  const lr = lrTyped ?? (everyday ? EVERYDAY.lr : props.defaultLr);
   const batchN = Number(batch);
   const batchOk = Number.isInteger(batchN) && batchN >= 1 && batchN <= 4096;
-  const stepsText = steps ?? String(finetuneSteps(dataset?.conversations ?? 0, batchOk ? batchN : props.defaultBatch));
+  const stepsText = steps ?? String(finetuneSteps(dataset?.conversations ?? 0, batchOk ? batchN : props.defaultBatch, everyday ? EVERYDAY.mostSteps : undefined));
   const maxSteps = Number(stepsText);
   const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;
   const lrOk = Number(lr) > 0 && Number(lr) <= 1;

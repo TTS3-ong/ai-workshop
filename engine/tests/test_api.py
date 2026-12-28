@@ -454,6 +454,10 @@ def test_finetune_defaults_follow_the_plan(client):
     t = child["settings"]["train"]
     # parent batch 4 (capped at 16); 150 conversations -> round(3 * 150 / 4) = 112
     assert t["learning_rate"] == 1e-4 and t["batch_size"] == 4 and t["max_steps"] == 112 and t["warmup_steps"] == 11
+    # The everyday conversations teach a new skill: longer, and with bigger nudges.
+    child = client.post(f"/runs/{parent}/finetune", json={"name": "e", "dataset": "everyday-chat"}).json()
+    t = child["settings"]["train"]
+    assert t["learning_rate"] == 6e-4 and t["max_steps"] == 4500 and t["warmup_steps"] == 100
 
 
 def test_finetune_trains_and_chats(client):
@@ -498,7 +502,7 @@ def test_chat_preview_counts_dropped_characters(client):
     assert {"text": "Yes.\n\n", "trained": True} in segments
     assert all(not s["trained"] for s in segments if s["text"].startswith("User: "))
     listed = client.get("/chat-datasets").json()
-    assert [d["key"] for d in listed] == ["chat-basics", "x"] and listed[0]["conversations"] == 150
+    assert [d["key"] for d in listed] == ["everyday-chat", "chat-basics", "x"] and listed[1]["conversations"] == 150
 
 
 def test_old_runs_count_as_pretraining(client):

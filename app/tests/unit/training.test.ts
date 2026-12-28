@@ -125,7 +125,10 @@ describe('liveFromDetail', () => {
       { step: 20, train: 2.5, val: 2.6 },
     ]);
     expect(s.samples).toEqual([{ step: 20, text: 'hello' }]);
-    expect(s.losses).toEqual([]);
+    expect(s.losses).toEqual([
+      { step: 10, loss: 3 },
+      { step: 20, loss: 2.5 },
+    ]); // so the training line is still there when a run is opened again
     expect(s.error).toBeNull();
   });
 });
@@ -173,6 +176,7 @@ describe('finetuneSteps', () => {
     expect(finetuneSteps(150, 4)).toBe(113); // round(112.5)
     expect(finetuneSteps(10, 4)).toBe(100);
     expect(finetuneSteps(15000, 4)).toBe(2000);
+    expect(finetuneSteps(24000, 16, 4500)).toBe(4500); // the everyday conversations
   });
 });
 
