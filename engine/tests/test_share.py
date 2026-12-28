@@ -85,7 +85,7 @@ def _rewrite(src, dst, **replace):
 def test_a_model_from_a_newer_app_is_refused(client, tmp_path):
     path, newer = tmp_path / "a.aiw", tmp_path / "newer.aiw"
     client.post(f"/runs/{trained(client)}/export", json={"path": str(path)})
-    _rewrite(path, newer, manifest_json=json.dumps({"format": "aiw-model", "version": 2}))
+    _rewrite(path, newer, manifest_json=json.dumps({"format": "aiw-model", "version": 3}))
     r = client.post("/runs/import", json={"path": str(newer)})
     assert r.status_code == 400
     assert r.json()["error"] == "This model was made with a newer version of AI Workshop. Update the app to open it."

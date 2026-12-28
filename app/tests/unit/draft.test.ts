@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { initialDraft, stepStatus, withData, withModel, withTokenizer, type Draft } from '../../src/renderer/workshop/draft';
+import { initialDraft, sourceOf, stepStatus, textNames, withData, withModel, withTokenizer, type Draft } from '../../src/renderer/workshop/draft';
 
-const data = { name: 'Tiny Shakespeare', source: 'shakespeare' };
+const data = [{ name: 'Tiny Shakespeare', source: 'shakespeare' }];
 const noClean = { lowercase: false, collapse_whitespace: false, ascii_only: false };
 const tok = { kind: 'char' as const, vocabSize: null, actualVocab: 65 };
 const model = { kind: 'preset' as const, key: 'tiny', name: 'Tiny', params: 1, batchSize: 32, blockSize: 128, suggestedSteps: 500 };
@@ -34,11 +34,33 @@ describe('stepStatus', () => {
   });
 });
 
+describe('several texts', () => {
+  const alice = { name: 'Alice in Wonderland', source: 'alice' };
+  const moby = { name: 'Moby-Dick', source: 'moby-dick' };
+
+  test('one text is sent by itself, several as a list', () => {
+    expect(sourceOf([alice])).toBe('alice');
+    expect(sourceOf([alice, moby])).toEqual(['alice', 'moby-dick']);
+  });
+
+  test('their names stay short', () => {
+    expect(textNames(['A'])).toBe('A');
+    expect(textNames(['A', 'B'])).toBe('A and B');
+    expect(textNames(['A', 'B', 'C'])).toBe('A and 2 more');
+  });
+
+  test('another text beside the first makes the tokenizer and the model stale', () => {
+    const d: Draft = { ...initialDraft, data: [alice], tokenizer: tok, model };
+    expect(withData(d, [alice, moby], noClean)).toMatchObject({ tokenizer: null, model: null });
+    expect(withData(d, [{ ...alice }], noClean)).toMatchObject({ tokenizer: tok, model });
+  });
+});
+
 describe('draft updates', () => {
   const full: Draft = { ...initialDraft, data, clean: noClean, tokenizer: tok, model };
 
   test('new data clears tokenizer and model; the same data keeps them', () => {
-    expect(withData(full, { name: 'x', source: '/x.txt' }, noClean)).toMatchObject({ tokenizer: null, model: null });
+    expect(withData(full, [{ name: 'x', source: '/x.txt' }], noClean)).toMatchObject({ tokenizer: null, model: null });
     expect(withData(full, data, { ...noClean, lowercase: true })).toMatchObject({ tokenizer: null, model: null });
     expect(withData(full, data, noClean)).toMatchObject({ tokenizer: tok, model });
   });

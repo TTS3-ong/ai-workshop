@@ -57,9 +57,9 @@ def test_datasets_lists_builtin_with_name(client):
 
 def test_dataset_preview_cleaned(client):
     r = client.post("/datasets/preview", json={"source": "shakespeare", "clean": {"lowercase": True}}).json()
-    assert r["preview"].startswith("first citizen")
+    assert r["previews"][0]["text"].startswith("first citizen")
     assert r["chars"] > 1_000_000 and r["lines"] > 1000 and r["distinct_chars"] > 20 and r["size_bytes"] >= r["chars"]
-    assert len(r["preview"]) == 1000
+    assert len(r["previews"][0]["text"]) == 1000
 
 
 def test_dataset_preview_bad_utf8_is_400(client, tmp_path):
@@ -813,3 +813,49 @@ def test_a_started_run_shows_running_at_once_and_blocks_others(client):
     began = time.time()
     assert client.post(f"/runs/{b}/start").status_code == 409
     assert time.time() - began < 5
+
+
+def test_several_texts_are_previewed_and_cut_together(client):
+    source = ["shakespeare", "moby-dick"]
+    r = client.post("/datasets/preview", json={"source": source}).json()
+    assert [p["source"] for p in r["previews"]] == source
+    assert "First Citizen" in r["previews"][0]["text"] and "ETYMOLOGY" in r["previews"][1]["text"]
+    alone = [client.post("/datasets/preview", json={"source": s}).json()["chars"] for s in source]
+    assert r["chars"] == sum(alone) + 1  # and one line break between them
+    tok = {"source": source, "kind": "char", "text": "Call me 7"}
+    assert "7" in client.post("/tokenizer/preview", json=tok).json()["tokens"]  # only Moby-Dick has digits like this
+
+
+def test_a_model_trains_on_several_texts_and_can_be_upgraded_and_shared(client, tmp_path):
+    own = tmp_path / "own.txt"
+    own.write_text("zebra crossing. " * 200, encoding="utf-8")
+    source = ["shakespeare", str(own), "arithmetic"]
+    r = client.post("/runs", json=run_body(source=source, train={"max_steps": 3, "batch_size": 4}))
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+    assert r.json()["settings"]["source"] == source
+    client.app.state.prepared.clear()  # as after a restart: the texts are read again
+    assert client.post(f"/runs/{rid}/start").status_code == 200
+    wait_status(client, rid, "finished")
+    assert client.post(f"/runs/{rid}/generate", json=GEN).status_code == 200
+    up = client.post(f"/runs/{rid}/upgrade", json={"name": "v2", "preset": "small"})
+    assert up.status_code == 200 and up.json()["settings"]["source"] == source
+    # Reward learning needs a model that learned only sums.
+    p = client.post(f"/runs/{rid}/practice", json={"name": "p"})
+    assert p.status_code == 400 and "arithmetic dataset" in p.json()["error"]
+    path = str(tmp_path / "several.aiw")
+    assert client.post(f"/runs/{rid}/export", json={"path": path}).status_code == 200
+    shared = client.post("/runs/import", json={"path": path})
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["settings"]["source"] == ["shakespeare", "own.txt", "arithmetic"]  # no folders of this computer
+
+
+def test_a_list_with_one_text_is_that_text(client):
+    r = client.post("/runs", json=run_body(source=["shakespeare", "shakespeare"])).json()
+    assert r["settings"]["source"] == "shakespeare"
+    assert client.post("/runs", json=run_body(source=[])).status_code in (400, 422)
+
+
+def test_a_missing_text_among_several_is_named(client):
+    r = client.post("/datasets/preview", json={"source": ["shakespeare", "/nope/gone.txt"]})
+    assert r.status_code == 400 and "/nope/gone.txt" in r.json()["error"]

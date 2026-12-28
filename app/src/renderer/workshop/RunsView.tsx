@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SharePathKind } from '../../shared/types';
 import { useEngine } from '../engine-cache';
 import { formatParams } from '../format';
+import { textNames } from './draft';
 import { useDraft, useGoTo, useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
 import { aiwFileName, importedMessage } from './share';
@@ -24,7 +25,7 @@ interface RunRow {
   grown_from?: string | null;
   val_loss?: number | null;
   settings: {
-    source: string;
+    source: string | string[];
     dataset?: string;
     tokenizer: { kind: 'char' | 'bpe'; vocab_size: number };
     model?: { n_layer: number; n_head: number; n_embd: number; block_size: number };
@@ -265,8 +266,9 @@ export function RunsView() {
       const d = r.settings.dataset;
       return chatSets?.find((x) => x.source === d)?.name ?? d.replace(/\.jsonl$/, '');
     }
-    const source = r.settings.source;
-    return datasets?.find((x) => x.source === source)?.name ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
+    const nameOf = (source: string) =>
+      datasets?.find((x) => x.source === source)?.name ?? source.split(/[\\/]/).filter(Boolean).pop() ?? source;
+    return textNames([r.settings.source].flat().map(nameOf));
   };
 
   function toggle(id: string, on: boolean) {

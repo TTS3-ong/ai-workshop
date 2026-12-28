@@ -2,7 +2,7 @@
 
 The file is a zip with exactly these parts:
 
-    manifest.json   {"format": "aiw-model", "version": 1}
+    manifest.json   {"format": "aiw-model", "version": 1}; version 2 when it learned from several texts
     run.json        name and settings
     tokenizer.json
     model.pt        the model's weights and description (no optimizer state)
@@ -32,7 +32,7 @@ from .runs import Run, RunStore
 from .tokenizers import tokenizer_from_json
 
 FORMAT = "aiw-model"
-VERSION = 1
+VERSION = 2  # the newest version this engine reads
 NOT_A_MODEL = "This file is not an AI Workshop model."
 TOO_NEW = "This model was made with a newer version of AI Workshop. Update the app to open it."
 
@@ -48,7 +48,9 @@ def export_aiw(run: Run, path: Path) -> None:
     tmp = path.with_name(path.name + ".tmp")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("manifest.json", json.dumps({"format": FORMAT, "version": VERSION}))
+            # Older apps can't read a list of texts: they then say that the app needs an update.
+            version = 2 if isinstance(run.settings.get("source"), list) else 1
+            z.writestr("manifest.json", json.dumps({"format": FORMAT, "version": version}))
             z.writestr("run.json", json.dumps({"name": run.name, "settings": _without_paths(run.settings)}, indent=2))
             z.writestr("tokenizer.json", (run.dir / "tokenizer.json").read_bytes())
             # Weights hardly compress: store them as they are, which is much faster.
@@ -68,12 +70,18 @@ def _json_lines(data: bytes) -> list[dict]:
     return rows
 
 
+def _file_name(path: str) -> str:
+    return re.split(r"[\\/]", path)[-1]
+
+
 def _without_paths(settings: dict) -> dict:
     """The settings without the folders on this computer: a file name is all a friend needs to see."""
     out = dict(settings)
     for key in ("source", "dataset"):
         if isinstance(out.get(key), str):
-            out[key] = re.split(r"[\\/]", out[key])[-1]
+            out[key] = _file_name(out[key])
+        elif isinstance(out.get(key), list):
+            out[key] = [_file_name(one) for one in out[key]]
     return out
 
 
@@ -86,7 +94,12 @@ def _check_settings(settings: dict) -> None:
     kind = settings.get("kind", "pretrain")
     if kind not in ("pretrain", "chat", "practice", "open"):
         raise ValueError("unknown kind")
-    for key in ("preset", "open_model", "parent", "source", "dataset"):
+    source = settings.get("source")
+    if isinstance(source, list) and (not source or not all(isinstance(one, str) for one in source)):
+        raise ValueError("source")
+    if source is not None and not isinstance(source, (str, list)):
+        raise ValueError("source")
+    for key in ("preset", "open_model", "parent", "dataset"):
         if settings.get(key) is not None and not isinstance(settings[key], str):
             raise ValueError(key)
     tok = settings.get("tokenizer")

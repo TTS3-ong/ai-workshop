@@ -5,7 +5,7 @@ test.setTimeout(240_000);
 
 test('a trained model writes text from a prompt', async () => {
   const { workshop: w, close } = await openWorkshop();
-  await w.getByRole('radio', { name: /Tiny Shakespeare/ }).click();
+  await w.getByRole('checkbox', { name: /Tiny Shakespeare/ }).click();
   await w.getByLabel('Preview').waitFor({ timeout: 30_000 });
   await w.getByRole('button', { name: 'Next: Tokenizer' }).click();
   await w.getByRole('list', { name: 'Tokens' }).waitFor({ timeout: 30_000 });

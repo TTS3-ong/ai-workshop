@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { initialDraft, type Draft } from '../../src/renderer/workshop/draft';
 import { TOUR, tourStage } from '../../src/renderer/workshop/tour-stops';
 
-const data = { name: 'Tiny Shakespeare', source: 'shakespeare' };
+const data = [{ name: 'Tiny Shakespeare', source: 'shakespeare' }];
 const tok = { kind: 'char' as const, vocabSize: null, actualVocab: 65 };
 const model = { kind: 'preset' as const, key: 'tiny', name: 'Tiny', params: 1, batchSize: 32, blockSize: 128, suggestedSteps: 500 };
 const d = (over: Partial<Draft>): Draft => ({ ...initialDraft, ...over });

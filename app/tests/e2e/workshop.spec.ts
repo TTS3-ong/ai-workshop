@@ -19,7 +19,7 @@ test('the app has one window, which shows the Workshop while the engine still st
   await expect(steps.getByRole('status')).toHaveText('Starting the engine…', { timeout: 30_000 });
   // What was asked meanwhile is answered as soon as the engine can.
   await workshopShown(launcher);
-  await expect(launcher.getByRole('radio', { name: /Tiny Shakespeare/ })).toBeVisible();
+  await expect(launcher.getByRole('checkbox', { name: /Tiny Shakespeare/ })).toBeVisible();
   await expect(launcher.getByRole('heading', { name: 'Data' })).toBeVisible();
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
   await app.evaluate(async () => (globalThis as any).__aiwTest.shutdown());

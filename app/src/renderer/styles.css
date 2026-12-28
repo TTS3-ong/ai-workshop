@@ -177,6 +177,11 @@ details > summary:hover, details[open] > summary { color: var(--text); }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choices.listed { display: grid; }
 .choice { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; padding: 9px 13px; text-align: left; font-weight: 400; background: var(--well); }
+label.choice { flex-wrap: nowrap; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
+label.choice:hover { background: var(--sheet); }
+label.choice input { align-self: center; margin: 0; }
+label.choice .choice-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+label.choice .muted { white-space: nowrap; }
 .choice-name { font-weight: 500; }
 .choice .muted { font-weight: 400; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
@@ -184,7 +189,7 @@ details > summary:hover, details[open] > summary { color: var(--text); }
 .tiles .choice { flex-direction: column; justify-content: flex-start; }
 .tile .muted { font-weight: 400; }
 .tile:hover { background: var(--sheet); }
-.choice[aria-checked='true'], .choice[aria-checked='true']:hover:not(:disabled), .tile:has(input:checked) { background: var(--sheet); border-color: var(--blade); box-shadow: inset 3px 0 var(--blade); }
+.choice[aria-checked='true'], .choice[aria-checked='true']:hover:not(:disabled), :is(.tile, .choice):has(input:checked) { background: var(--sheet); border-color: var(--blade); box-shadow: inset 3px 0 var(--blade); }
 
 /* ---- paper --------------------------------------------------------------- */
 .paper, .conversation li.bot {
@@ -337,6 +342,10 @@ details.advanced > :not(summary) { margin-top: 12px; }
 .custom-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 24px; margin-bottom: 14px; }
 
 .preview { overflow: hidden; }
+.previews { list-style: none; margin: 0; padding: 0; }
+.previews li { padding-top: 12px; border-top: 1px dashed var(--ink-muted); }
+.previews li + li { margin-top: 14px; }
+.previews p { margin: 0 0 4px; }
 .learn .preview.code { overflow: auto; max-height: 380px; margin: 10px 0 0; padding: 12px 14px; background: var(--well); border-radius: 7px; white-space: pre; font-size: 12px; line-height: 1.55; }
 
 /* ---- a run as it trains ------------------------------------------------------- */

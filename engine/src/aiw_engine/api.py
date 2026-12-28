@@ -11,13 +11,13 @@ import shutil
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 from urllib.parse import parse_qs
 
 import torch
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
@@ -96,8 +96,23 @@ class TokenizerSpec(BaseModel):
     vocab_size: int | None = VocabSize
 
 
+def _tidy_source(source: str | list[str]) -> str | list[str]:
+    """The same text only once, and a single text as a plain string (as runs have always kept it)."""
+    if isinstance(source, str):
+        return source
+    source = list(dict.fromkeys(source))
+    return source[0] if len(source) == 1 else source
+
+
+_SourceName = Annotated[str, Field(min_length=1)]
+#: What a model learns from: a built-in text, a file or a folder, or several of them.
+Source = Annotated[
+    _SourceName | Annotated[list[_SourceName], Field(min_length=1, max_length=100)], AfterValidator(_tidy_source)
+]
+
+
 class PreviewBody(BaseModel):
-    source: str
+    source: Source
     kind: TokenizerKind = "char"
     vocab_size: int | None = VocabSize
     text: str = Field(max_length=10_000)
@@ -105,7 +120,7 @@ class PreviewBody(BaseModel):
 
 
 class DatasetPreviewBody(BaseModel):
-    source: str = Field(min_length=1)
+    source: Source
     clean: CleanSpec = CleanSpec()
 
 
@@ -137,7 +152,7 @@ class TrainSpec(BaseModel):
 
 class CreateRunBody(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    source: str = Field(min_length=1)
+    source: Source
     tokenizer: TokenizerSpec = TokenizerSpec()
     preset: str | None = None
     model: ModelSpec | None = None
@@ -209,8 +224,18 @@ def _train_tokenizer(text: str, kind: str, vocab_size: int | None) -> Tokenizer:
     return BPETokenizer.train(text, vocab_size or DEFAULT_BPE_VOCAB)
 
 
-def _fingerprint(source: str) -> tuple:
+def _each(source: str | list[str]) -> tuple[str, ...]:
+    return (source,) if isinstance(source, str) else tuple(source)
+
+
+def _is_arithmetic(source) -> bool:
+    return isinstance(source, str) and source in ARITHMETIC_DATASETS
+
+
+def _fingerprint(source: str | list[str]) -> tuple:
     """Changes when the text behind a source changes (for the one-entry caches)."""
+    if not isinstance(source, str):
+        return tuple(_fingerprint(one) for one in source)
     if source in ARITHMETIC_DATASETS:
         return ("generated",)  # the same text every time
     path = BUILTIN_DATASETS.get(source) or Path(source).expanduser()
@@ -397,24 +422,25 @@ def create_app(
     app.state.manager = manager
 
     # One-entry caches, so live previews don't reload text or retrain BPE on every keystroke.
-    text_cache: dict[tuple, str] = {}
+    text_cache: dict[tuple, tuple[str, ...]] = {}
     tok_cache: dict[tuple, Tokenizer] = {}
     # The newest new run's token ids: it is usually started right after it was made, which then needn't redo them.
     prepared: dict[str, tuple[tuple, tuple]] = {}
     app.state.prepared = prepared
 
-    def text_for(source: str, clean: CleanSpec) -> str:
-        key = (source, clean.options(), _fingerprint(source))
+    def texts_for(source: str | list[str], clean: CleanSpec) -> tuple[str, ...]:
+        """The cleaned text of every source."""
+        key = (_each(source), clean.options(), _fingerprint(source))
         if key not in text_cache:
-            text = clean_text(load_text(source), clean.options())
+            texts = tuple(clean_text(load_text(one), clean.options()) for one in _each(source))
             text_cache.clear()
-            text_cache[key] = text
+            text_cache[key] = texts
         return text_cache[key]
 
-    def tokenizer_for(source: str, clean: CleanSpec, kind: str, vocab_size: int | None) -> Tokenizer:
-        key = (source, clean.options(), _fingerprint(source), kind, vocab_size)
+    def tokenizer_for(source: str | list[str], clean: CleanSpec, kind: str, vocab_size: int | None) -> Tokenizer:
+        key = (_each(source), clean.options(), _fingerprint(source), kind, vocab_size)
         if key not in tok_cache:
-            tok = _train_tokenizer(text_for(source, clean), kind, vocab_size)
+            tok = _train_tokenizer("\n".join(texts_for(source, clean)), kind, vocab_size)
             tok_cache.clear()
             tok_cache[key] = tok
         return tok_cache[key]
@@ -511,13 +537,16 @@ def create_app(
 
     @app.post("/datasets/preview")
     def dataset_preview(body: DatasetPreviewBody):
-        text = text_for(body.source, body.clean)
+        texts = texts_for(body.source, body.clean)
+        text = "\n".join(texts)
+        # Several texts share the sheet: a shorter beginning of each.
+        shown = 1000 if len(texts) == 1 else 250
         return {
             "chars": len(text),
             "lines": text.count("\n") + 1,
             "distinct_chars": len(set(text)),
             "size_bytes": len(text.encode("utf-8")),
-            "preview": text[:1000],
+            "previews": [{"source": one, "text": t[:shown]} for one, t in zip(_each(body.source), texts)],
         }
 
     @app.post("/models/assess")
@@ -539,7 +568,7 @@ def create_app(
 
     @app.post("/runs")
     def create_run(body: CreateRunBody):
-        text = text_for(body.source, body.clean)
+        texts = texts_for(body.source, body.clean)
         tok = tokenizer_for(body.source, body.clean, body.tokenizer.kind, body.tokenizer.vocab_size)
 
         preset = None
@@ -567,7 +596,7 @@ def create_app(
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
 
-        ids = prepare(text, tok, cfg.block_size)  # surface data problems now, not at start
+        ids = prepare(texts, tok, cfg.block_size)  # surface data problems now, not at start
         run = store.create(
             body.name,
             {
@@ -659,8 +688,8 @@ def create_app(
             cfg = ModelConfig.from_dict(s["model"])
             mark, ids = prepared.pop(run_id, (None, None))
             if ids is None or mark != _fingerprint(s["source"]):
-                text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
-                ids = prepare(text, tok, cfg.block_size)
+                clean = CleanSpec(**s.get("clean", {})).options()
+                ids = prepare([clean_text(load_text(one), clean) for one in _each(s["source"])], tok, cfg.block_size)
             train_ids, val_ids = ids
             parent = None
             if s.get("grown_from") and not run.checkpoint_path.exists():
@@ -1036,7 +1065,7 @@ def create_app(
         """Reward learning: a new run that practises sums, starting from a model trained on arithmetic."""
         parent = get_run(run_id)
         ps = parent.settings
-        if ps.get("kind", "pretrain") not in ("pretrain", "practice") or ps.get("source") not in ARITHMETIC_DATASETS:
+        if ps.get("kind", "pretrain") not in ("pretrain", "practice") or not _is_arithmetic(ps.get("source")):
             raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
         trained(parent)
         cfg = ModelConfig.from_dict(ps["model"])
