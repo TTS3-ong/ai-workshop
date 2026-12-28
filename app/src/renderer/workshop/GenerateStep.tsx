@@ -90,7 +90,7 @@ const learn = (
 );
 
 export function GenerateStep() {
-  const [draft] = useDraft();
+  const [draft, setDraft] = useDraft();
   const { data, error: loadError } = useEngine<RunSummary[]>('/runs', 'The trained models could not be loaded.');
   const runs = loadError ? [] : (data?.filter((x) => x.has_checkpoint) ?? null);
   /** The model picked here; until then the one shown in Training, or the newest. */
@@ -122,8 +122,10 @@ export function GenerateStep() {
       top_k: useTopK ? k : null,
     });
     setBusy(false);
-    if (r.status === 200) setResult({ prompt, text: r.data.text });
-    else setWriteError(r.data?.error ?? 'The model could not write text.');
+    if (r.status === 200) {
+      setResult({ prompt, text: r.data.text });
+      setDraft((d) => ({ ...d, generated: true }));
+    } else setWriteError(r.data?.error ?? 'The model could not write text.');
   }
 
   return (

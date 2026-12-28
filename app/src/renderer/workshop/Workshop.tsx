@@ -7,7 +7,7 @@ import { FinetuneStep } from './FinetuneStep';
 import { GenerateStep } from './GenerateStep';
 import { ModelStep } from './ModelStep';
 import { PracticeStep } from './PracticeStep';
-import { initialDraft, stepStatus, textNames, type Draft, type StepKey } from './draft';
+import { initialDraft, stepsDone, stepStatus, textNames, type Draft, type StepKey } from './draft';
 import { RunsView } from './RunsView';
 import { StepFrame } from './StepFrame';
 import { TokenizerStep } from './TokenizerStep';
@@ -130,6 +130,7 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
   }, [engine]);
 
   const status = stepStatus(draft, hasTrainedRun);
+  const done = stepsDone(draft, Array.isArray(runs) ? runs : []);
   const stage = touring ? tourStage(draft, current) : null;
   const goTo = useCallback((step: StepKey) => setCurrent(step), []);
   const runsChanged = useCallback(() => void reload('/runs'), []);
@@ -153,7 +154,7 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
                 {PATH.map((p, i) => {
                   const s = status[p.key];
                   const choice = choiceOf(p.key, draft);
-                  const cls = [p.key === current ? 'current' : '', choice ? 'done' : '', s.enabled ? '' : 'locked'].join(' ');
+                  const cls = [p.key === current ? 'current' : '', done[p.key] ? 'done' : '', s.enabled ? '' : 'locked'].join(' ');
                   return (
                     <li key={p.key} className={cls}>
                       <button disabled={!s.enabled} aria-current={p.key === current ? 'step' : undefined} onClick={() => goTo(p.key)}>

@@ -45,6 +45,10 @@ export interface Draft {
   finetuneRunId: string | null;
   /** The reward learning run shown in step 8. */
   practiceRunId: string | null;
+  /** A model has written a text in step 5. */
+  generated: boolean;
+  /** A bot has answered in step 7. */
+  chatted: boolean;
 }
 
 export const initialDraft: Draft = {
@@ -55,6 +59,8 @@ export const initialDraft: Draft = {
   activeRunId: null,
   finetuneRunId: null,
   practiceRunId: null,
+  generated: false,
+  chatted: false,
 };
 
 type Status = { enabled: boolean; reason: string | null };
@@ -76,6 +82,23 @@ export function stepStatus(d: Draft, hasTrainedRun: boolean): Record<StepKey, St
   };
 }
 
+/** Which steps are completed: the sidebar fills its ruler for them. */
+export function stepsDone(d: Draft, runs: { id: string; status: string }[]): Record<StepKey, boolean> {
+  const finished = (id: string | null) => id !== null && runs.some((r) => r.id === id && r.status === 'finished');
+  return {
+    data: d.data !== null,
+    tokenizer: d.tokenizer !== null,
+    model: d.model !== null,
+    // With newly chosen data, the run shown in Training belongs to the choices before.
+    training: finished(d.activeRunId) && (d.model !== null || d.data === null),
+    generate: d.generated,
+    finetune: finished(d.finetuneRunId),
+    chat: d.chatted,
+    practice: finished(d.practiceRunId),
+    runs: false,
+  };
+}
+
 const sameClean = (a: CleanChoice, b: CleanChoice) =>
   a.lowercase === b.lowercase && a.collapse_whitespace === b.collapse_whitespace && a.ascii_only === b.ascii_only;
 
@@ -83,16 +106,16 @@ const sameClean = (a: CleanChoice, b: CleanChoice) =>
 export function withData(d: Draft, data: Draft['data'], clean: CleanChoice): Draft {
   const sources = (texts: Draft['data']) => JSON.stringify(texts?.map((t) => t.source));
   const same = sources(d.data) === sources(data) && sameClean(d.clean, clean);
-  return same ? { ...d, data, clean } : { ...d, data, clean, tokenizer: null, model: null };
+  return same ? { ...d, data, clean } : { ...d, data, clean, tokenizer: null, model: null, generated: false };
 }
 
 /** Another vocabulary changes every model's parameter count, so the model choice is cleared. */
 export function withTokenizer(d: Draft, t: NonNullable<Draft['tokenizer']>): Draft {
   const same = d.tokenizer?.kind === t.kind && d.tokenizer.actualVocab === t.actualVocab;
-  return same ? { ...d, tokenizer: t } : { ...d, tokenizer: t, model: null };
+  return same ? { ...d, tokenizer: t } : { ...d, tokenizer: t, model: null, generated: false };
 }
 
 /** A model size chosen on the Model step means a new run: Training shows its start form. */
 export function withModel(d: Draft, model: ModelChoice): Draft {
-  return { ...d, model, activeRunId: null };
+  return { ...d, model, activeRunId: null, generated: false };
 }

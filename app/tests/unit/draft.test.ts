@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { initialDraft, sourceOf, stepStatus, textNames, withData, withModel, withTokenizer, type Draft } from '../../src/renderer/workshop/draft';
+import { initialDraft, sourceOf, stepsDone, stepStatus, textNames, withData, withModel, withTokenizer, type Draft } from '../../src/renderer/workshop/draft';
 
 const data = [{ name: 'Tiny Shakespeare', source: 'shakespeare' }];
 const noClean = { lowercase: false, collapse_whitespace: false, ascii_only: false };
@@ -31,6 +31,34 @@ describe('stepStatus', () => {
     expect(stepStatus(initialDraft, true).generate.enabled).toBe(true);
     expect(stepStatus(initialDraft, true).chat.enabled).toBe(true);
     expect(stepStatus(initialDraft, true).practice.enabled).toBe(true);
+  });
+});
+
+describe('stepsDone', () => {
+  const marked = (d: Draft, runs: { id: string; status: string }[] = []) =>
+    Object.entries(stepsDone(d, runs)).flatMap(([key, done]) => (done ? [key] : []));
+  const chosen: Draft = { ...initialDraft, data, tokenizer: tok, model };
+
+  test('every step of the path can be completed', () => {
+    const runs = ['a', 'b', 'c'].map((id) => ({ id, status: 'finished' }));
+    const all: Draft = { ...chosen, activeRunId: 'a', finetuneRunId: 'b', practiceRunId: 'c', generated: true, chatted: true };
+    expect(marked(initialDraft, runs)).toEqual([]);
+    expect(marked(chosen, runs)).toEqual(['data', 'tokenizer', 'model']);
+    expect(marked(all, runs)).toEqual(['data', 'tokenizer', 'model', 'training', 'generate', 'finetune', 'chat', 'practice']);
+  });
+
+  test('a run counts once it has finished', () => {
+    const d: Draft = { ...chosen, activeRunId: 'a' };
+    for (const status of ['created', 'running', 'paused', 'error']) expect(marked(d, [{ id: 'a', status }])).not.toContain('training');
+    expect(marked(d, [{ id: 'a', status: 'finished' }])).toContain('training');
+  });
+
+  test('other choices start the path anew from there', () => {
+    const runs = [{ id: 'a', status: 'finished' }];
+    const d: Draft = { ...chosen, activeRunId: 'a', generated: true };
+    expect(marked(withData(d, [{ name: 'x', source: '/x.txt' }], noClean), runs)).toEqual(['data']);
+    expect(marked(withTokenizer(d, { ...tok, actualVocab: 512 }), runs)).toEqual(['data', 'tokenizer']);
+    expect(marked(withModel(d, model), runs)).toEqual(['data', 'tokenizer', 'model']);
   });
 });
 

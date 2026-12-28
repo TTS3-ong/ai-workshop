@@ -31,6 +31,7 @@ test('a model trained on sums with worked steps and another text practises with 
   await expect(w.getByRole('list', { name: 'Legend' }).getByText('Right on test sums')).toBeVisible();
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 240_000 });
   await expect(w.getByRole('list', { name: 'Watch it learn' }).getByRole('listitem').first()).toContainText(/[✓✗]/);
+  await expect(w.locator('.path li.done .title').last()).toHaveText('Reward learning');
 
   await nav.getByRole('button', { name: /^Projects/ }).click();
   await expect(w.getByRole('table', { name: 'Runs' })).toContainText('Reward learning of Sums', { timeout: 10_000 });

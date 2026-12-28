@@ -102,7 +102,7 @@ function Conversation({ title, column }: { title: string | null; column: Column 
 }
 
 export function ChatStep() {
-  const [draft] = useDraft();
+  const [draft, setDraft] = useDraft();
   const answer = useEngine<RunRow[]>('/runs', '');
   const runs = answer.error !== null ? [] : (answer.data?.filter((x) => x.has_checkpoint) ?? null);
   /** The bots picked here; until then the newest fine-tuned one, and any other to compare it with. */
@@ -140,6 +140,7 @@ export function ChatStep() {
         ? { messages: [...c.messages, { role: 'assistant', content: r.data.reply }], thinking: false, error: null }
         : { ...c, thinking: false, error: errorOf(r, 'The bot could not answer.') },
     );
+    if (r.status === 200) setDraft((d) => ({ ...d, chatted: true }));
   }
 
   function send() {

@@ -17,6 +17,8 @@ test('a trained model writes text from a prompt', async () => {
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
 
   const nav = w.getByRole('navigation', { name: 'Steps' });
+  const marked = nav.locator('li.done .title');
+  await expect(marked).toHaveText(['Data', 'Tokenizer', 'Model', 'Training']);
   await nav.getByRole('button', { name: /^5 Generate/ }).click({ timeout: 10_000 });
   await w.getByRole('heading', { level: 2, name: 'Generate' }).waitFor();
   await expect(w.getByLabel('Model')).toHaveValue(/.+/, { timeout: 10_000 });
@@ -29,6 +31,7 @@ test('a trained model writes text from a prompt', async () => {
   const text = (await out.textContent()) ?? '';
   expect(text.startsWith('ROMEO:')).toBe(true);
   expect(text.length).toBeGreaterThan('ROMEO:'.length);
+  await expect(marked).toHaveText(['Data', 'Tokenizer', 'Model', 'Training', 'Generate']);
 
   await w.getByLabel('Temperature', { exact: true }).fill('0.1');
   await w.getByLabel('Only pick from the top k tokens').uncheck();
