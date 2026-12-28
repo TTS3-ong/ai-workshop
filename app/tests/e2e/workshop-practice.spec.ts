@@ -3,8 +3,9 @@ import { openWorkshop } from './launch';
 
 test.setTimeout(360_000);
 
-test('a model trained on sums with worked steps practises with rewards', async () => {
+test('a model trained on sums with worked steps and another text practises with rewards', async () => {
   const { workshop: w, close } = await openWorkshop();
+  await w.getByRole('checkbox', { name: /Tiny Shakespeare/ }).click();
   await w.getByRole('checkbox', { name: /Arithmetic with worked steps/ }).click();
   await expect(w.getByLabel('Preview')).toContainText('Answer', { timeout: 30_000 });
   await w.getByRole('button', { name: 'Next: Tokenizer' }).click();

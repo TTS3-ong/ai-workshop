@@ -50,7 +50,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
       <div className="group">
         <p>
           Train a model on <strong>Arithmetic (addition)</strong> or <strong>Arithmetic with worked steps</strong> first: choose one of them in
-          step 1.
+          step 1, alone or together with other texts.
         </p>
       </div>
     );

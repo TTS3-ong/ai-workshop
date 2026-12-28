@@ -237,8 +237,13 @@ def _each(source: str | list[str]) -> tuple[str, ...]:
     return (source,) if isinstance(source, str) else tuple(source)
 
 
-def _is_arithmetic(source) -> bool:
-    return isinstance(source, str) and source in ARITHMETIC_DATASETS
+def _worked_steps(source: str | list[str] | None) -> bool | None:
+    """Whether a model trained on `source` practises sums with worked steps; None if it never read any sums.
+
+    A model that read both kinds practises with worked steps, which make a right answer easier.
+    """
+    kinds = [ARITHMETIC_DATASETS[s] for s in _each(source or []) if s in ARITHMETIC_DATASETS]
+    return any(kinds) if kinds else None
 
 
 def _fingerprint(source: str | list[str]) -> tuple:
@@ -734,7 +739,7 @@ def create_app(
                     if parent is not None:  # start from the parent's weights; a resume loads this run's own
                         model.load_state_dict(parent.load_checkpoint()["model"])
                     trainer = PracticeTrainer(
-                        run, tc, tok, model, hw().device, steps=ARITHMETIC_DATASETS[s["source"]],
+                        run, tc, tok, model, hw().device, steps=bool(_worked_steps(s["source"])),
                         clean=s.get("clean"), ckpt_meta={"model_cfg": cfg.to_dict()},
                     )
                 elif kind == "open":
@@ -1077,7 +1082,7 @@ def create_app(
         """Reward learning: a new run that practises sums, starting from a model trained on arithmetic."""
         parent = get_run(run_id)
         ps = parent.settings
-        if ps.get("kind", "pretrain") not in ("pretrain", "practice") or not _is_arithmetic(ps.get("source")):
+        if ps.get("kind", "pretrain") not in ("pretrain", "practice") or _worked_steps(ps.get("source")) is None:
             raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
         trained(parent)
         cfg = ModelConfig.from_dict(ps["model"])

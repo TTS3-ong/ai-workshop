@@ -72,3 +72,26 @@ def test_reward_learning_starts_from_the_trained_model(client):
     r = client.post(f"/runs/{run['id']}/start")
     assert r.status_code == 400
     assert r.json()["error"] == "The model this run starts from was deleted."
+
+
+def test_reward_learning_with_a_model_that_also_read_other_texts(client):
+    rid = arithmetic_model(client, source=["shakespeare", "arithmetic", "arithmetic-steps"])
+    r = practise(client, rid)
+    assert r.status_code == 200, r.text
+    run = r.json()
+    assert client.post(f"/runs/{run['id']}/start").status_code == 200
+    wait_status(client, run["id"], "finished", timeout=120)
+    d = client.get(f"/runs/{run['id']}").json()
+    assert d["metrics"]
+    # With both kinds of sums read, it practises the ones with worked steps: "482+039:".
+    first = d["samples"][0]["text"]
+    assert first[3] == "+" and first[7] == ":"
+
+
+def test_which_sums_a_model_practises():
+    from aiw_engine.api import _worked_steps
+
+    assert _worked_steps("arithmetic") is False and _worked_steps("arithmetic-steps") is True
+    assert _worked_steps(["shakespeare", "arithmetic"]) is False
+    assert _worked_steps(["arithmetic", "arithmetic-steps"]) is True
+    assert _worked_steps(["shakespeare", "alice"]) is None and _worked_steps("shakespeare") is None and _worked_steps(None) is None

@@ -844,9 +844,9 @@ def test_a_model_trains_on_several_texts_and_can_be_upgraded_and_shared(client, 
     assert client.post(f"/runs/{rid}/generate", json=GEN).status_code == 200
     up = client.post(f"/runs/{rid}/upgrade", json={"name": "v2", "preset": "small"})
     assert up.status_code == 200 and up.json()["settings"]["source"] == source
-    # Reward learning needs a model that learned only sums.
+    # Sums are among its texts, so it can practise them.
     p = client.post(f"/runs/{rid}/practice", json={"name": "p"})
-    assert p.status_code == 400 and "arithmetic dataset" in p.json()["error"]
+    assert p.status_code == 200 and p.json()["settings"]["source"] == source
     path = str(tmp_path / "several.aiw")
     assert client.post(f"/runs/{rid}/export", json={"path": path}).status_code == 200
     shared = client.post("/runs/import", json={"path": path})
