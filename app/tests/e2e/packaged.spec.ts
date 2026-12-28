@@ -2,16 +2,30 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { APP_DIR, workshopShown } from './launch';
 
 // The packaged app (npm run build && npm run fetch-uv && npm run dist:dir). Slow, so only on request.
+// The release workflow runs these tests on every system, with the app it has just built.
 test.skip(process.env.AIW_E2E_PACKAGED !== '1', 'set AIW_E2E_PACKAGED=1 after npm run dist:dir');
+
+/** Where electron-builder leaves the unpacked app on this system, and what is where inside it. */
+const UNPACKED = {
+  linux: { folder: 'linux-unpacked', executable: 'ai-workshop', resources: 'resources', uv: 'uv' },
+  win32: { folder: 'win-unpacked', executable: 'AI Workshop.exe', resources: 'resources', uv: 'uv.exe' },
+  darwin: {
+    folder: 'mac-arm64/AI Workshop.app',
+    executable: 'Contents/MacOS/AI Workshop',
+    resources: 'Contents/Resources',
+    uv: 'uv',
+  },
+}[process.platform as 'linux' | 'win32' | 'darwin'];
 
 /** A copy of the unpacked app in a folder whose path has spaces, like "C:\Users\Jane Doe\...\AI Workshop". */
 function packagedCopy(): string {
-  const dir = join(mkdtempSync(join(tmpdir(), 'aiw packaged ')), 'AI Workshop app');
-  cpSync(join(APP_DIR, 'dist', 'linux-unpacked'), dir, { recursive: true });
+  const dir = join(mkdtempSync(join(tmpdir(), 'aiw packaged ')), basename(UNPACKED.folder));
+  // verbatimSymlinks: the links inside a macOS app must keep pointing into the copy.
+  cpSync(join(APP_DIR, 'dist', UNPACKED.folder), dir, { recursive: true, verbatimSymlinks: true });
   return dir;
 }
 
@@ -27,8 +41,8 @@ async function launchPackaged(dir: string, extraEnv: Record<string, string> = {}
   const env = { ...process.env } as Record<string, string>;
   delete env.NODE_OPTIONS;
   const app = await electron.launch({
-    executablePath: join(dir, 'ai-workshop'),
-    args: ['--no-sandbox'],
+    executablePath: join(dir, UNPACKED.executable),
+    args: process.platform === 'linux' ? ['--no-sandbox'] : [],
     env: { ...env, AIW_USER_DATA: userData, ...extraEnv },
   });
   return { app, launcher: await app.firstWindow() };
@@ -36,8 +50,8 @@ async function launchPackaged(dir: string, extraEnv: Record<string, string> = {}
 
 test('the packaged app carries the engine and uv and starts from a path with spaces', async () => {
   const dir = packagedCopy();
-  const resources = join(dir, 'resources');
-  const uv = spawnSync(join(resources, 'bin', 'uv'), ['--version'], { encoding: 'utf8' });
+  const resources = join(dir, UNPACKED.resources);
+  const uv = spawnSync(join(resources, 'bin', UNPACKED.uv), ['--version'], { encoding: 'utf8' });
   expect(uv.stdout).toMatch(/^uv 0\.11\.32/);
   for (const f of ['pyproject.toml', 'src/aiw_engine/model.py', 'src/aiw_engine/assets/chat_basics.jsonl']) {
     expect(existsSync(join(resources, 'engine', f)), f).toBe(true);
