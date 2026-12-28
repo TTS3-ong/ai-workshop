@@ -26,8 +26,27 @@ export interface Scale {
   yMax: number;
 }
 
-/** One shared domain for every series: x from the smallest step, y from 0 at the bottom. */
-export function makeScale(series: { points: Point[] }[], width: number, height: number, pad: number): Scale & { xMin: number } {
+/** The room around the plot, in pixels. */
+export interface Pad {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+const sides = (pad: number | Pad): Pad => (typeof pad === 'number' ? { left: pad, right: pad, top: pad, bottom: pad } : pad);
+
+/**
+ * One shared domain for every series: x from the smallest step, y from 0 at the bottom.
+ * With `xEnd` the x axis reaches at least that far, so a line that still grows has room to grow into.
+ */
+export function makeScale(
+  series: { points: Point[] }[],
+  width: number,
+  height: number,
+  pad: number | Pad,
+  xEnd = -Infinity,
+): Scale & { xMin: number } {
   // Loops, not Math.min(...array): spreading a very long series overflows the call stack.
   let xMin = Infinity;
   let xMaxRaw = -Infinity;
@@ -44,13 +63,15 @@ export function makeScale(series: { points: Point[] }[], width: number, height: 
     xMin = 0;
     xMaxRaw = 1;
   }
+  xMaxRaw = Math.max(xMaxRaw, xEnd);
   const xMax = xMaxRaw > xMin ? xMaxRaw : xMin + 1;
   const yMax = yMaxRaw || 1;
-  const w = width - 2 * pad;
-  const h = height - 2 * pad;
+  const p = sides(pad);
+  const w = width - p.left - p.right;
+  const h = height - p.top - p.bottom;
   return {
-    x: (v) => pad + ((v - xMin) / (xMax - xMin)) * w,
-    y: (v) => pad + h - (v / yMax) * h,
+    x: (v) => p.left + ((v - xMin) / (xMax - xMin)) * w,
+    y: (v) => p.top + h - (v / yMax) * h,
     xMin,
     xMax,
     yMax,
@@ -62,16 +83,37 @@ export function scaleSeries(
   series: { points: Point[] }[],
   width: number,
   height: number,
-  pad: number,
-): { paths: string[]; xTicks: number[]; yTicks: number[] } {
-  const sc = makeScale(series, width, height, pad);
+  pad: number | Pad,
+  xEnd?: number,
+): { paths: string[]; xTicks: number[]; yTicks: number[]; scale: Scale } {
+  const sc = makeScale(series, width, height, pad, xEnd);
   const r = (n: number) => Math.round(n * 100) / 100;
-  const paths = series.map((s) =>
-    s.points
-      .filter(finite)
-      .map((p, i) => `${i === 0 ? 'M' : 'L'}${r(sc.x(p.x))},${r(sc.y(p.y))}`)
-      .join(' '),
-  );
+  const paths = series.map((s) => {
+    let d = '';
+    for (const p of s.points) if (finite(p)) d += `${d === '' ? 'M' : ' L'}${r(sc.x(p.x))},${r(sc.y(p.y))}`;
+    return d;
+  });
   const xTicks = niceTicks(sc.xMax).filter((t) => t >= sc.xMin);
-  return { paths, xTicks: xTicks.length > 1 ? xTicks : [sc.xMin, sc.xMax], yTicks: niceTicks(sc.yMax) };
+  return { paths, xTicks: xTicks.length > 1 ? xTicks : [sc.xMin, sc.xMax], yTicks: niceTicks(sc.yMax), scale: sc };
+}
+
+/**
+ * Where the x axis of a run that still trains ends: it grows in a few jumps up to the last step,
+ * so the line moves on in place instead of being squeezed together at every step.
+ */
+export function axisEnd(step: number, maxSteps: number): number {
+  for (const part of [1 / 16, 1 / 8, 1 / 4, 1 / 2]) if (step <= maxSteps * part) return maxSteps * part;
+  return maxSteps;
+}
+
+/** The value in an ascending list that is closest to `x`. */
+export function nearest(sorted: number[], x: number): number {
+  let lo = 0;
+  let hi = sorted.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && x - sorted[lo - 1] <= sorted[lo] - x ? sorted[lo - 1] : sorted[lo];
 }

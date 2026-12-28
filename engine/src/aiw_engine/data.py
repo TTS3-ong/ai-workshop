@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .arithmetic import ARITHMETIC_DATASETS, ARITHMETIC_NAMES, dataset_text
+from .arithmetic import ARITHMETIC_BYTES, ARITHMETIC_DATASETS, ARITHMETIC_NAMES, dataset_text
 from .tokenizers import Tokenizer
 
 ASSETS = Path(__file__).parent / "assets"
@@ -66,8 +66,8 @@ def list_datasets(data_dir: Path) -> list[dict]:
         for k, p in BUILTIN_DATASETS.items()
     ]
     items += [
-        {"key": k, "name": ARITHMETIC_NAMES[k], "source": k, "size_bytes": len(dataset_text(steps).encode()), "builtin": True}
-        for k, steps in ARITHMETIC_DATASETS.items()
+        {"key": k, "name": ARITHMETIC_NAMES[k], "source": k, "size_bytes": ARITHMETIC_BYTES[k], "builtin": True}
+        for k in ARITHMETIC_DATASETS
     ]
     folder = Path(data_dir) / "datasets"
     if folder.is_dir():
@@ -99,6 +99,17 @@ def clean_text(text: str, opts: CleanOptions) -> str:
     return text
 
 
+def encode_array(text: str, tok: Tokenizer) -> np.ndarray:
+    """The text's token ids. One token per character is looked up for the whole text at once."""
+    if tok.kind != "char":
+        return np.asarray(tok.encode(text), dtype=np.uint32)
+    codes = np.frombuffer(text.encode("utf-32-le", "surrogatepass"), dtype=np.uint32)
+    table = np.zeros(sys.maxunicode + 1, dtype=np.uint32)  # unknown characters are token 0
+    for char, i in tok.stoi.items():
+        table[ord(char)] = i
+    return table[codes]
+
+
 def prepare(
     text: str, tok: Tokenizer, block_size: int, val_fraction: float = 0.1
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -107,7 +118,7 @@ def prepare(
     The validation part is never trained on; it shows whether the model really
     learned the language or just memorized its training text.
     """
-    ids = np.asarray(tok.encode(text), dtype=np.uint32)
+    ids = encode_array(text, tok)
     n_val = int(len(ids) * val_fraction)
     train, val = ids[: len(ids) - n_val], ids[len(ids) - n_val :]
     need = block_size + 1

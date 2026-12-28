@@ -16,6 +16,7 @@ import torch.nn.functional as F
 
 from .arithmetic import problem, read_answer
 from .data import CleanOptions, clean_text
+from .model import Reader
 from .runs import Run
 from .tokenizers import Tokenizer
 from .train import Trainer, TrainConfig
@@ -80,11 +81,11 @@ class PracticeTrainer(Trainer):
                     x = torch.tensor([prompts[i] for i in idxs], dtype=torch.long, device=self.device)
                     start = x.shape[1]
                     done = torch.zeros(len(idxs), dtype=torch.bool, device=self.device)
+                    reader = Reader(self.model)
                     for _ in range(self.max_answer):
                         self._check_stop()
                         with self._autocast():
-                            logits, _ = self.model(x[:, -self.model.block_size:])
-                        last = logits[:, -1, :].float()
+                            last = reader(x).float()
                         nxt = last.argmax(-1, keepdim=True) if greedy else torch.multinomial(F.softmax(last, -1), 1)
                         x = torch.cat((x, nxt), dim=1)
                         done |= torch.isin(nxt[:, 0], nl)

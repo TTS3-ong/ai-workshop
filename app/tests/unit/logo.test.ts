@@ -5,11 +5,11 @@ import { expect, test } from 'vitest';
 import { Logo } from '../../src/renderer/Logo';
 import { windowIcon } from '../../src/main/app-icon';
 
-test('the logo is one square SVG, white on near-black, with no text element', () => {
+test('the logo is one square SVG, two scraps of paper on the green mat, with no text element', () => {
   const svg = readFileSync('src/renderer/assets/logo.svg', 'utf8');
   expect(svg).toMatch(/viewBox="0 0 (\d+) \1"/);
-  expect(svg).toContain('#0a0a0a');
-  expect(svg).toContain('#f2f2f2');
+  expect(svg).toContain('#12332c');
+  expect(svg).toContain('#eaf0e2');
   expect(svg).not.toMatch(/<text/);
 });
 

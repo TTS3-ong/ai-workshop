@@ -13,7 +13,7 @@ test('learning means the newest validation loss is below the one before', () => 
 
 test('the animation is decoration only: hidden from screen readers, no text', () => {
   const html = renderToStaticMarkup(createElement(NeuronAnim, { state: 'running', fast: false }));
-  expect(html).toMatch(/^<svg[^>]*aria-hidden="true"/);
+  expect(html).toMatch(/^<div[^>]*aria-hidden="true"/);
   expect(html).not.toMatch(/<text|<title/);
   expect(html).toContain('class="neuron-anim running"');
   expect(html.match(/class="node"/g)!.length).toBeGreaterThanOrEqual(9);

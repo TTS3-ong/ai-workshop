@@ -37,7 +37,7 @@ from .chat import (
 from .grow import grow_state, growth_problem
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
-from .model import GPT, ModelConfig
+from .model import GPT, ModelConfig, stream_tokens
 from .practice import TRIES, PracticeTrainer
 from .openmodels import (
     OPEN_MODELS,
@@ -399,6 +399,9 @@ def create_app(
     # One-entry caches, so live previews don't reload text or retrain BPE on every keystroke.
     text_cache: dict[tuple, str] = {}
     tok_cache: dict[tuple, Tokenizer] = {}
+    # The newest new run's token ids: it is usually started right after it was made, which then needn't redo them.
+    prepared: dict[str, tuple[tuple, tuple]] = {}
+    app.state.prepared = prepared
 
     def text_for(source: str, clean: CleanSpec) -> str:
         key = (source, clean.options(), _fingerprint(source))
@@ -563,7 +566,7 @@ def create_app(
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
 
-        prepare(text, tok, cfg.block_size)  # surface data problems now, not at start
+        ids = prepare(text, tok, cfg.block_size)  # surface data problems now, not at start
         run = store.create(
             body.name,
             {
@@ -578,6 +581,8 @@ def create_app(
             },
         )
         tok.save(run.dir / "tokenizer.json")
+        prepared.clear()
+        prepared[run.id] = (_fingerprint(body.source), ids)
         return run.summary()
 
     def listed(run) -> dict:
@@ -647,8 +652,11 @@ def create_app(
                 raise OpenModelMissing(key)
         else:
             cfg = ModelConfig.from_dict(s["model"])
-            text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
-            train_ids, val_ids = prepare(text, tok, cfg.block_size)
+            mark, ids = prepared.pop(run_id, (None, None))
+            if ids is None or mark != _fingerprint(s["source"]):
+                text = clean_text(load_text(s["source"]), CleanSpec(**s.get("clean", {})).options())
+                ids = prepare(text, tok, cfg.block_size)
+            train_ids, val_ids = ids
             parent = None
             if s.get("grown_from") and not run.checkpoint_path.exists():
                 try:
@@ -964,7 +972,7 @@ def create_app(
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
 
         project = ps.get("project", parent.id)
-        versions = [listed(r)["version"] for r in store.list() if listed(r)["project"] == project]
+        versions = [r["version"] for r in map(listed, store.list()) if r["project"] == project]
         run = store.create(
             body.name,
             {
@@ -1081,12 +1089,11 @@ def create_app(
             model, tok = load_for_generation(run, device)
             start = tok.encode(body.prompt) or tok.encode("\n")[:1] or [0]
             idx = torch.tensor([start], dtype=torch.long, device=device)
-            out = model.generate(idx, body.max_new_tokens, temperature=body.temperature, top_k=body.top_k)
+            new = list(stream_tokens(model, idx, body.max_new_tokens, body.temperature, body.top_k))
         except Exception as exc:
             generation_failed(exc)
             raise
-        new_text = tok.decode(out[0, len(start) :].tolist())
-        return {"text": body.prompt + new_text}
+        return {"text": body.prompt + tok.decode(new)}
 
     @app.websocket("/runs/{run_id}/events")
     async def events(ws: WebSocket, run_id: str):

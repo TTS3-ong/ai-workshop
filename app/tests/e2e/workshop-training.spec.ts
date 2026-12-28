@@ -37,10 +37,11 @@ test('a short run trains live to the end', async () => {
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
   await expect(w.getByRole('list', { name: 'Watch it learn' }).getByRole('listitem').first()).toBeVisible();
   expect(await validationPath(w).getAttribute('d')).not.toBe('');
-  // The lines draw themselves in, and always end fully drawn.
-  const offsets = () => w.locator('.loss-chart path.series').evaluateAll((els) => els.map((e) => getComputedStyle(e).strokeDashoffset));
-  await expect.poll(offsets).not.toHaveLength(0);
-  await expect.poll(async () => (await offsets()).every((o) => o === '0px')).toBe(true);
+  // Every line is on the chart.
+  await expect.poll(() => w.locator('.loss-chart path.series').evaluateAll((els) => els.map((e) => e.getAttribute('d')))).toEqual([
+    expect.stringMatching(/^M/),
+    expect.stringMatching(/^M/),
+  ]);
   await w.getByRole('button', { name: 'New run' }).click();
   await expect(w.getByRole('button', { name: 'Start training' })).toBeVisible();
   await close();
@@ -51,10 +52,10 @@ test('pause, resume and end a run', async () => {
   await toTraining(w);
   await start(w, 100000);
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(w.locator('svg.neuron-anim.running')).toBeVisible();
+  await expect(w.locator('div.neuron-anim.running')).toBeVisible();
   await w.getByRole('button', { name: 'Pause' }).click();
   await expect(w.getByText('Paused', { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(w.locator('svg.neuron-anim.paused')).toBeVisible();
+  await expect(w.locator('div.neuron-anim.paused')).toBeVisible();
   await w.getByRole('button', { name: 'Resume' }).click();
   await expect(w.getByText('Training…', { exact: true })).toBeVisible({ timeout: 60_000 });
   await w.getByRole('button', { name: 'End training' }).click();

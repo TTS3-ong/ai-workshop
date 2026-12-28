@@ -1,9 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { formatGB } from '../format';
 import { useRunsChanged } from './context';
-import { LossChart, SERIES_COLORS } from './LossChart';
+import { axisEnd } from './chart';
+import { LossChart, SERIES_COLORS, type ChartSeries } from './LossChart';
 import { NeuronAnim, isLearning } from './NeuronAnim';
-import { formatDuration, liveFromDetail, reduceLive, stepTimeLeftSeconds, timeLeftSeconds, type Live, type RunDetail } from './training';
+import {
+  formatDuration,
+  liveFromDetail,
+  reduceLive,
+  reduceSteps,
+  stepTimeLeftSeconds,
+  timeLeftSeconds,
+  type Live,
+  type RunDetail,
+} from './training';
+
+/** Training steps are shown together this often; a small model takes hundreds per second. */
+const SHOW_STEPS_EVERY_MS = 100;
 
 /** Open-model runs have no settings.model: their context is 512 tokens. */
 type Detail = RunDetail & {
@@ -54,6 +67,57 @@ function useEngineReturns(onDown: () => void): number {
   return returns;
 }
 
+/** What the model wrote, newest first. Drawn again only when there is a new sample, not at every step. */
+const Samples = memo(function Samples({ samples }: { samples: Live['samples'] }) {
+  return (
+    <section className="group watch">
+      <h3>Watch it learn</h3>
+      {samples.length === 0 ? (
+        <p className="muted small">The model writes a short sample every so often. The first one appears soon.</p>
+      ) : (
+        <ol className="samples paper" aria-label="Watch it learn">
+          {[...samples].reverse().map((s) => (
+            <li key={s.step}>
+              <span className="muted small">Step {s.step.toLocaleString('en')}</span>
+              <pre>{s.text}</pre>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+});
+
+/** The lines of the chart. They only change when a point was added, so the chart is not drawn for anything else. */
+function useSeries(live: Live | null, previous: Detail | null, practice: boolean): { series: ChartSeries[]; offset: number } {
+  const { losses, evals, rewards, accuracy } = live ?? { losses: null, evals: null, rewards: null, accuracy: null };
+  return useMemo(() => {
+    if (!losses || !evals || !rewards || !accuracy) return { series: [], offset: 0 };
+    if (practice) {
+      // Reward learning: the share of right answers, in percent.
+      const series = [
+        { name: 'Right while practising', color: SERIES_COLORS[0], points: rewards.map((p) => ({ x: p.step, y: 100 * p.value })) },
+        { name: 'Right on test sums', color: SERIES_COLORS[1], points: accuracy.map((p) => ({ x: p.step, y: 100 * p.value })) },
+      ];
+      return { series, offset: 0 };
+    }
+    // An upgrade's curves continue where the version it grew out of stopped.
+    const offset = previous ? Math.max(0, ...previous.metrics.map((m) => m.step)) : 0;
+    const series = [
+      { name: 'Training loss', color: SERIES_COLORS[0], points: losses.map((p) => ({ x: offset + p.step, y: p.loss })) },
+      { name: 'Validation loss', color: SERIES_COLORS[1], points: evals.map((p) => ({ x: offset + p.step, y: p.val })) },
+    ];
+    if (previous) {
+      series.push({
+        name: `${previous.name} (validation)`,
+        color: SERIES_COLORS[2],
+        points: previous.metrics.map((m) => ({ x: m.step, y: 'val_loss' in m ? m.val_loss : NaN })),
+      });
+    }
+    return { series, offset };
+  }, [losses, evals, rewards, accuracy, previous, practice]);
+}
+
 /** A run as it trains: progress, controls, the loss chart and samples. Used by Training and Fine-tuning. */
 export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => void) | null }) {
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -74,11 +138,27 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   useEffect(() => {
     let loaded = false;
     const buffer: { type: string; [k: string]: unknown }[] = [];
+    let steps: typeof buffer = [];
+    let timer = 0;
+    const showSteps = () => {
+      window.clearTimeout(timer);
+      timer = 0;
+      if (steps.length === 0) return;
+      const shown = steps;
+      steps = [];
+      setLive((s) => (s ? reduceSteps(s, shown) : s));
+    };
     const off = window.aiw.subscribeRun(runId, (raw) => {
       const e = raw as { type: string; [k: string]: unknown };
       if (e.type === 'checkpoint' || e.type === 'stopped' || e.type === 'finished') runsChanged();
-      if (loaded) setLive((s) => (s ? reduceLive(s, e) : s));
-      else buffer.push(e);
+      if (!loaded) buffer.push(e);
+      else if (e.type === 'step') {
+        steps.push(e);
+        if (!timer) timer = window.setTimeout(showSteps, SHOW_STEPS_EVERY_MS);
+      } else {
+        showSteps(); // in the order they came
+        setLive((s) => (s ? reduceLive(s, e) : s));
+      }
     });
     void window.aiw.engineRequest<Detail>('GET', `/runs/${runId}`).then((r) => {
       if (r.status !== 200) {
@@ -97,7 +177,10 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
       setDetail(r.data);
       setLive(s);
     });
-    return off;
+    return () => {
+      window.clearTimeout(timer);
+      off();
+    };
   }, [runId, runsChanged, engineReturns]);
 
   // An upgrade shows the validation loss of the version it grew out of, for comparison.
@@ -168,114 +251,81 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
     }
   }
 
+  const practice = detail?.kind === 'practice';
+  const { series, offset } = useSeries(live, previous, practice);
+
   if (loadError) return <p className="error-text">{loadError}</p>;
   if (!live || !detail) return <p className="muted">Loading the run…</p>;
 
-  const practice = detail.kind === 'practice';
   const left =
     live.status !== 'running'
       ? null
       : practice
         ? stepTimeLeftSeconds(live)
         : timeLeftSeconds(live, detail.settings.train.batch_size, detail.settings.model?.block_size ?? 512);
-  // An upgrade's curves continue where the version it grew out of stopped.
-  const offset = previous ? Math.max(0, ...previous.metrics.map((m) => m.step)) : 0;
-  const series = [
-    { name: 'Training loss', color: SERIES_COLORS[0], points: live.losses.map((p) => ({ x: offset + p.step, y: p.loss })) },
-    { name: 'Validation loss', color: SERIES_COLORS[1], points: live.evals.map((p) => ({ x: offset + p.step, y: p.val })) },
-    ...(previous
-      ? [{
-          name: `${previous.name} (validation)`,
-          color: SERIES_COLORS[2],
-          points: previous.metrics.map((m) => ({ x: m.step, y: 'val_loss' in m ? m.val_loss : NaN })),
-        }]
-      : []),
-  ];
-  // Reward learning: the share of right answers, in percent.
-  const practiceSeries = [
-    { name: 'Right while practising', color: SERIES_COLORS[0], points: live.rewards.map((p) => ({ x: p.step, y: 100 * p.value })) },
-    { name: 'Right on test sums', color: SERIES_COLORS[1], points: live.accuracy.map((p) => ({ x: p.step, y: 100 * p.value })) },
-  ];
+  const xEnd = live.status === 'finished' ? undefined : offset + axisEnd(live.step, live.maxSteps);
   const canPause = live.status === 'running';
   const canResume = live.status === 'paused' || live.status === 'error' || live.status === 'created';
 
   return (
-    <>
-      <div className="card">
-        <div className="run-head">
-          <div>
-            <h3>{detail.name}</h3>
-            <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
-          </div>
-          {(live.status === 'running' || live.status === 'paused' || live.status === 'finished') && (
-            <NeuronAnim state={live.status} fast={isLearning(live.evals)} />
+    <div className="run">
+      <div className="run-head">
+        <div>
+          <h3>{detail.name}</h3>
+          <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
+        </div>
+        {(live.status === 'running' || live.status === 'paused' || live.status === 'finished') && (
+          <NeuronAnim state={live.status} fast={isLearning(live.evals)} />
+        )}
+        <div className="actions">
+          {canPause && (
+            <button disabled={pending !== null} onClick={() => void pause()}>
+              {pending === 'pause' ? 'Pausing…' : 'Pause'}
+            </button>
+          )}
+          {canResume && (
+            <button className="primary" disabled={pending !== null} onClick={() => void resume()}>
+              {live.status === 'created' ? 'Start training' : 'Resume'}
+            </button>
+          )}
+          {live.status !== 'finished' && live.status !== 'created' && (
+            <button disabled={pending !== null} onClick={() => void end()}>
+              {pending === 'end' ? 'Ending…' : 'End training'}
+            </button>
+          )}
+          {onNewRun && live.status !== 'running' && live.status !== 'created' && pending === null && (
+            <button onClick={onNewRun}>New run</button>
           )}
         </div>
-        <section className="train-progress" aria-label="Training progress">
-          <progress max={live.maxSteps} value={live.step} />
-          <p>
-            Step {live.step.toLocaleString('en')} of {live.maxSteps.toLocaleString('en')}
-          </p>
-          <ul className="train-stats">
-            {left !== null && <li>About {formatDuration(left)} left</li>}
-            {live.status === 'running' && !practice && live.tokensPerSec !== null && (
-              <li>{Math.round(live.tokensPerSec).toLocaleString('en')} tokens per second</li>
-            )}
-            {live.status === 'running' && live.memoryBytes !== null && <li>Memory in use: {formatGB(live.memoryBytes)}</li>}
-          </ul>
-        </section>
-        {live.error && (
-          <div className="run-error" role="alert">
-            <p>{live.error.message}</p>
-            <p className="muted">{live.error.suggestion}</p>
-          </div>
-        )}
-        {actionError && (
-          <p className="error-text" role="alert">
-            {actionError}
-          </p>
-        )}
-        {live.status !== 'finished' && (
-          <div className="actions">
-            {canPause && (
-              <button disabled={pending !== null} onClick={() => void pause()}>
-                {pending === 'pause' ? 'Pausing…' : 'Pause'}
-              </button>
-            )}
-            {canResume && (
-              <button className="primary" disabled={pending !== null} onClick={() => void resume()}>
-                {live.status === 'created' ? 'Start training' : 'Resume'}
-              </button>
-            )}
-            {live.status !== 'created' && (
-              <button disabled={pending !== null} onClick={() => void end()}>
-                {pending === 'end' ? 'Ending…' : 'End training'}
-              </button>
-            )}
-          </div>
-        )}
-        {onNewRun && live.status !== 'running' && live.status !== 'created' && pending === null && (
-          <div className="actions">
-            <button onClick={onNewRun}>New run</button>
-          </div>
-        )}
       </div>
-      {practice ? <LossChart series={practiceSeries} label="Right answers (%)" /> : <LossChart series={series} tour="loss" />}
-      <div className="card">
-        <h3>Watch it learn</h3>
-        {live.samples.length === 0 ? (
-          <p className="muted small">The model writes a short sample every so often. The first one appears soon.</p>
-        ) : (
-          <ol className="samples" aria-label="Watch it learn">
-            {[...live.samples].reverse().map((s) => (
-              <li key={s.step}>
-                <span className="muted small">Step {s.step.toLocaleString('en')}</span>
-                <pre>{s.text}</pre>
-              </li>
-            ))}
-          </ol>
-        )}
+      <section className="train-progress" aria-label="Training progress">
+        <progress max={live.maxSteps} value={live.step} />
+        <p>
+          Step {live.step.toLocaleString('en')} of {live.maxSteps.toLocaleString('en')}
+        </p>
+        <ul className="train-stats">
+          {left !== null && <li>About {formatDuration(left)} left</li>}
+          {live.status === 'running' && !practice && live.tokensPerSec !== null && (
+            <li>{Math.round(live.tokensPerSec).toLocaleString('en')} tokens per second</li>
+          )}
+          {live.status === 'running' && live.memoryBytes !== null && <li>Memory in use: {formatGB(live.memoryBytes)}</li>}
+        </ul>
+      </section>
+      {live.error && (
+        <div className="run-error" role="alert">
+          <p>{live.error.message}</p>
+          <p className="muted">{live.error.suggestion}</p>
+        </div>
+      )}
+      {actionError && (
+        <p className="error-text" role="alert">
+          {actionError}
+        </p>
+      )}
+      <div className="run-view">
+        <LossChart series={series} xEnd={xEnd} label={practice ? 'Right answers (%)' : 'Loss'} tour={practice ? undefined : 'loss'} />
+        <Samples samples={live.samples} />
       </div>
-    </>
+    </div>
   );
 }

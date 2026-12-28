@@ -3,8 +3,7 @@ import { ComputerStatus } from './ComputerStatus';
 import { SettingsPanel } from './SettingsPanel';
 import { UpdateBanner, UpdateCheck, UpdateNotes, useUpdates } from './UpdatePanel';
 import type { LauncherModel } from './useLauncher';
-import { Logo } from '../Logo';
-import { TypedName } from './TypedName';
+import { CutName } from './CutName';
 
 /** What the window shows before the Workshop: the check of the computer, the engine's install or its start. */
 export function Launcher({ launcher }: { launcher: LauncherModel }) {
@@ -17,7 +16,7 @@ export function Launcher({ launcher }: { launcher: LauncherModel }) {
       <header>
         <div>
           <h1>
-            <Logo size={28} /> <TypedName text="AI Workshop" />
+            <CutName />
           </h1>
           <p className="tagline">Learn how language models are made by building your own.</p>
         </div>

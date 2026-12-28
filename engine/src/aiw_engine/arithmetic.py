@@ -19,6 +19,8 @@ LINES = 100_000
 # Dataset key -> whether its lines have worked steps.
 ARITHMETIC_DATASETS = {"arithmetic": False, "arithmetic-steps": True}
 ARITHMETIC_NAMES = {"arithmetic": "Arithmetic (addition)", "arithmetic-steps": "Arithmetic with worked steps"}
+# The size of each dataset's text, known up front so listing them doesn't have to write 200,000 lines (a test checks them).
+ARITHMETIC_BYTES = {"arithmetic": 1_227_370, "arithmetic-steps": 4_483_679}
 
 
 def steps_line(a: int, b: int) -> str:

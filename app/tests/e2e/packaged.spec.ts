@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APP_DIR } from './launch';
+import { APP_DIR, workshopShown } from './launch';
 
 // The packaged app (npm run build && npm run fetch-uv && npm run dist:dir). Slow, so only on request.
 test.skip(process.env.AIW_E2E_PACKAGED !== '1', 'set AIW_E2E_PACKAGED=1 after npm run dist:dir');
@@ -61,6 +61,6 @@ test('the packaged app installs its engine with the bundled uv', async () => {
   // Stop at the first outcome, so a failed setup shows its message instead of a 20-minute timeout.
   const steps = launcher.getByRole('navigation', { name: 'Steps' });
   await expect(steps.or(launcher.getByText(/^Setup failed/))).toBeVisible({ timeout: 20 * 60_000 });
-  await expect(steps).toBeVisible();
+  await workshopShown(launcher);
   await app.close();
 });

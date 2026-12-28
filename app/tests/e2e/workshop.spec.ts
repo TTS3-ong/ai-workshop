@@ -13,13 +13,34 @@ function portRefuses(port: number): Promise<boolean> {
   });
 }
 
-test('the app has one window, which shows the Workshop once the engine is ready', async () => {
+test('the app has one window, which shows the Workshop while the engine still starts', async () => {
   const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
+  const steps = launcher.getByRole('navigation', { name: 'Steps' });
+  await expect(steps.getByRole('status')).toHaveText('Starting the engine…', { timeout: 30_000 });
+  // What was asked meanwhile is answered as soon as the engine can.
   await workshopShown(launcher);
+  await expect(launcher.getByRole('radio', { name: /Tiny Shakespeare/ })).toBeVisible();
   await expect(launcher.getByRole('heading', { name: 'Data' })).toBeVisible();
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
   await app.evaluate(async () => (globalThis as any).__aiwTest.shutdown());
   await app.close();
+});
+
+test('quitting while the engine still starts stops it', async () => {
+  const { app, launcher } = await launchApp({ AIW_ENGINE_PYTHON: ENGINE_PYTHON });
+  await expect(launcher.getByRole('status')).toHaveText('Starting the engine…', { timeout: 30_000 });
+  await expect.poll(() => app.evaluate(() => (globalThis as any).__aiwTest.enginePid())).toBeGreaterThan(0);
+  const pid: number = await app.evaluate(() => (globalThis as any).__aiwTest.enginePid());
+  await app.close();
+  const runs = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  await expect.poll(runs).toBe(false);
 });
 
 test('quitting stops the engine and keeps training progress', async () => {

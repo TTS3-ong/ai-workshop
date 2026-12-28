@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useEngine } from '../engine-cache';
 import { useDraft } from './context';
 import { StepFrame } from './StepFrame';
 
@@ -42,7 +43,7 @@ function TemperatureDiagram() {
         const x0 = c * colW;
         return (
           <g key={t}>
-            <text x={x0 + 4} y={12} fill="#f2f2f2" fontSize={11} fontWeight={600}>
+            <text x={x0 + 4} y={12} fill="var(--text)" fontSize={11} fontWeight={600}>
               Temperature {t}
             </text>
             {EXAMPLE.map((e, i) => {
@@ -50,11 +51,11 @@ function TemperatureDiagram() {
               const w = Math.max(2, probs[i] * barMax);
               return (
                 <g key={e.token}>
-                  <text x={x0 + 4} y={y + barH - 3} fill="#8f8f8f" fontSize={10}>
+                  <text x={x0 + 4} y={y + barH - 3} fill="var(--muted)" fontSize={10}>
                     {e.token}
                   </text>
-                  <rect x={x0 + labelW} y={y} width={w} height={barH} rx={0} fill="#f2f2f2" />
-                  <text x={x0 + labelW + w + 3} y={y + barH - 3} fill="#8f8f8f" fontSize={9}>
+                  <rect x={x0 + labelW} y={y} width={w} height={barH} rx={2} fill="var(--paper)" />
+                  <text x={x0 + labelW + w + 3} y={y + barH - 3} fill="var(--muted)" fontSize={9}>
                     {Math.round(probs[i] * 100)}%
                   </text>
                 </g>
@@ -90,8 +91,11 @@ const learn = (
 
 export function GenerateStep() {
   const [draft] = useDraft();
-  const [runs, setRuns] = useState<RunSummary[] | null>(null);
-  const [runId, setRunId] = useState('');
+  const { data, error: loadError } = useEngine<RunSummary[]>('/runs', 'The trained models could not be loaded.');
+  const runs = loadError ? [] : (data?.filter((x) => x.has_checkpoint) ?? null);
+  /** The model picked here; until then the one shown in Training, or the newest. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const runId = [picked, draft.activeRunId].find((id) => runs?.some((x) => x.id === id)) ?? runs?.[0]?.id ?? '';
   const [prompt, setPrompt] = useState('');
   const [length, setLength] = useState('200');
   const [temperature, setTemperature] = useState('1.0');
@@ -99,22 +103,8 @@ export function GenerateStep() {
   const [topK, setTopK] = useState('40');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ prompt: string; text: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void window.aiw.engineRequest<RunSummary[] & { error?: string }>('GET', '/runs').then((r) => {
-      if (r.status !== 200 || !Array.isArray(r.data)) {
-        setError((r.data as { error?: string } | null)?.error ?? 'The trained models could not be loaded.');
-        setRuns([]);
-        return;
-      }
-      const trained = r.data.filter((x) => x.has_checkpoint);
-      setRuns(trained);
-      const preferred = trained.find((x) => x.id === draft.activeRunId) ?? trained[0];
-      setRunId(preferred?.id ?? '');
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const error = writeError ?? loadError;
 
   const n = Number(length);
   const lengthOk = Number.isInteger(n) && n >= 1 && n <= 2000;
@@ -124,7 +114,7 @@ export function GenerateStep() {
 
   async function write() {
     setBusy(true);
-    setError(null);
+    setWriteError(null);
     const r = await window.aiw.engineRequest<{ text: string; error?: string }>('POST', `/runs/${runId}/generate`, {
       prompt,
       max_new_tokens: n,
@@ -133,81 +123,83 @@ export function GenerateStep() {
     });
     setBusy(false);
     if (r.status === 200) setResult({ prompt, text: r.data.text });
-    else setError(r.data?.error ?? 'The model could not write text.');
+    else setWriteError(r.data?.error ?? 'The model could not write text.');
   }
 
   return (
     <StepFrame title="Generate" learn={learn}>
-      <div className="card">
-        <h3>Let a trained model write</h3>
-        {runs === null ? (
-          <p className="muted">Loading the trained models…</p>
-        ) : runs.length === 0 ? (
-          <p className="muted">No model has been trained yet. Train one in step 4 first.</p>
-        ) : (
-          <>
-            <label className="field">
-              <span>Model</span>
-              <select className="wide" value={runId} onChange={(e) => setRunId(e.target.value)}>
-                {runs.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field stacked">
-              <span>Prompt</span>
-              <textarea rows={3} value={prompt} maxLength={10_000} onChange={(e) => setPrompt(e.target.value)} placeholder="The start of the text, e.g. ROMEO:" />
-            </label>
-            <label className="field">
-              <span>Length</span>
-              <input type="number" min={1} max={2000} value={length} onChange={(e) => setLength(e.target.value)} />
-              <span className="muted small">tokens</span>
-            </label>
-            {!lengthOk && <p className="error-text small">The length must be a whole number from 1 to 2000.</p>}
-            <label className="field">
-              <span>Temperature</span>
-              <input type="range" aria-label="Temperature" min={0.1} max={2} step={0.1} value={temperature} onChange={(e) => setTemperature(e.target.value)} />
-              <span className="tabular">{Number(temperature).toFixed(1)}</span>
-            </label>
-            <div className="field">
-              <label className="check">
-                <input type="checkbox" checked={useTopK} onChange={(e) => setUseTopK(e.target.checked)} />
-                <span>Only pick from the top k tokens</span>
+      <div className="split">
+        <section className="group tools">
+          <h3>Let a trained model write</h3>
+          {runs === null ? (
+            <p className="muted">Loading the trained models…</p>
+          ) : runs.length === 0 ? (
+            <p className="muted">No model has been trained yet. Train one in step 4 first.</p>
+          ) : (
+            <>
+              <label className="field">
+                <span>Model</span>
+                <select className="wide" value={runId} onChange={(e) => setPicked(e.target.value)}>
+                  {runs.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
               </label>
-              <input
-                type="number"
-                min={1}
-                max={200}
-                value={topK}
-                disabled={!useTopK}
-                aria-label="k"
-                onChange={(e) => setTopK(e.target.value)}
-              />
-            </div>
-            {!topKOk && <p className="error-text small">k must be a whole number from 1 to 200.</p>}
-            <div className="actions">
-              <button className="primary" data-tour="write" disabled={!ok} onClick={() => void write()}>
-                {busy ? 'Writing…' : 'Write'}
-              </button>
-            </div>
-          </>
-        )}
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-      {result && (
-        <div className="card">
-          <pre className="written" aria-label="Written text">
-            <span className="prompt-part">{result.text.slice(0, result.prompt.length)}</span>
-            {result.text.slice(result.prompt.length)}
-          </pre>
+              <label className="field stacked">
+                <span>Prompt</span>
+                <textarea className="on-paper" rows={3} value={prompt} maxLength={10_000} onChange={(e) => setPrompt(e.target.value)} placeholder="The start of the text, e.g. ROMEO:" />
+              </label>
+              <label className="field">
+                <span>Length</span>
+                <input type="number" min={1} max={2000} value={length} onChange={(e) => setLength(e.target.value)} />
+                <span className="muted small">tokens</span>
+              </label>
+              {!lengthOk && <p className="error-text small">The length must be a whole number from 1 to 2000.</p>}
+              <label className="field">
+                <span>Temperature</span>
+                <input type="range" aria-label="Temperature" min={0.1} max={2} step={0.1} value={temperature} onChange={(e) => setTemperature(e.target.value)} />
+                <span className="tabular">{Number(temperature).toFixed(1)}</span>
+              </label>
+              <div className="field">
+                <label className="check">
+                  <input type="checkbox" checked={useTopK} onChange={(e) => setUseTopK(e.target.checked)} />
+                  <span>Only pick from the top k tokens</span>
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={topK}
+                  disabled={!useTopK}
+                  aria-label="k"
+                  onChange={(e) => setTopK(e.target.value)}
+                />
+              </div>
+              {!topKOk && <p className="error-text small">k must be a whole number from 1 to 200.</p>}
+              <div className="actions">
+                <button className="primary" data-tour="write" disabled={!ok} onClick={() => void write()}>
+                  {busy ? 'Writing…' : 'Write'}
+                </button>
+              </div>
+            </>
+          )}
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+        <div className="paper sheet-of-text" aria-busy={busy}>
+          {result && (
+            <pre className="written" aria-label="Written text">
+              <span className="prompt-part">{result.text.slice(0, result.prompt.length)}</span>
+              {result.text.slice(result.prompt.length)}
+            </pre>
+          )}
         </div>
-      )}
+      </div>
     </StepFrame>
   );
 }

@@ -186,6 +186,44 @@ describe('IPC handlers', () => {
     expect(engines[0].opts.python).toContain(join('engine', '.venv'));
   });
 
+  test('the engine starts right away, not after the graphics card is found', async () => {
+    let found = (_r: { code: number; output: string }) => {};
+    let asked = 0;
+    const run: CommandRunner = () => (asked++, new Promise((r) => (found = r)));
+    const { h, engines, broadcasts } = setup({ marker: true, run });
+    const done = h.startEngineIfInstalled();
+    expect(engines.length).toBe(1);
+    await Promise.resolve();
+    const early = await h.getLauncherState(); // doesn't wait either
+    expect(early.engine.status).toBe('ready');
+    expect(early.gpu.kind).toBe('none');
+    expect(asked).toBe(1);
+    found({ code: 0, output: 'NVIDIA GeForce RTX 3060, 12288, 580.10, 8.6' });
+    expect((await done).gpu).toMatchObject({ kind: 'nvidia', name: 'NVIDIA GeForce RTX 3060' });
+    expect(broadcasts.at(-1)?.[1]).toMatchObject({ gpu: { kind: 'nvidia' } });
+    expect(asked).toBe(1);
+  });
+
+  test('a request made while the engine starts is answered once it is ready', async () => {
+    let ready = () => {};
+    const start = FakeEngine.prototype.start;
+    FakeEngine.prototype.start = async function (this: FakeEngine) {
+      this.state = { status: 'starting' };
+      await new Promise<void>((r) => (ready = r));
+      return start.call(this);
+    };
+    try {
+      const { h } = setup({ marker: true });
+      const started = h.startEngineIfInstalled();
+      const answer = h.engineRequest('GET', '/datasets');
+      ready();
+      expect(await answer).toEqual({ status: 200, data: { path: '/datasets' } });
+      await started;
+    } finally {
+      FakeEngine.prototype.start = start;
+    }
+  });
+
   test('invalid settings are refused without restarting the engine', async () => {
     const { h, engines } = setup({ marker: true });
     await h.startEngineIfInstalled();

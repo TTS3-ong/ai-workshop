@@ -113,7 +113,7 @@ export class EngineProcess {
       } catch {
         // not listening yet
       }
-      await sleep(250);
+      await sleep(40);
     }
     this.stopping = true;
     child.kill('SIGKILL');

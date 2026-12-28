@@ -294,7 +294,7 @@ def test_generate_runtime_failure_is_409(client, monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("probability tensor contains either `inf`, `nan` or element < 0")
 
-    monkeypatch.setattr(GPT, "generate", broken)
+    monkeypatch.setattr(GPT, "stream", broken)
     r = client.post(f"/runs/{rid}/generate", json=GEN)
     assert r.status_code == 409 and "error" in r.json()
 
@@ -762,3 +762,26 @@ def test_the_engine_shuts_down_while_the_app_watches_a_quiet_run(tmp_path):
     server.should_exit = True
     thread.join(10)
     assert not thread.is_alive()
+
+
+def test_a_new_run_starts_with_the_ids_made_when_it_was_created(client, monkeypatch, tmp_path):
+    import aiw_engine.api as api
+
+    calls = []
+    real = api.prepare
+    monkeypatch.setattr(api, "prepare", lambda *a: calls.append(1) or real(*a))
+    source = tmp_path / "own.txt"
+    source.write_text("to be or not to be. " * 400, encoding="utf-8")
+    body = run_body(source=str(source))
+
+    rid = client.post("/runs", json=body).json()["id"]
+    client.post(f"/runs/{rid}/start")
+    wait_status(client, rid, "finished")
+    assert len(calls) == 1 and client.app.state.prepared == {}
+
+    # The file changed in between: it is read again.
+    rid = client.post("/runs", json=body).json()["id"]
+    source.write_text("to be or not to be! " * 500, encoding="utf-8")
+    client.post(f"/runs/{rid}/start")
+    wait_status(client, rid, "finished")
+    assert len(calls) == 3

@@ -45,3 +45,11 @@ def test_memory_limit_set_on_the_gpu(monkeypatch, tmp_path):
     monkeypatch.setattr(torch.cuda, "set_per_process_memory_fraction", lambda f, *a, **k: calls.append(f))
     build_server(["--port", "1", "--data-dir", str(tmp_path), "--gpu-memory-percent", "90"])
     assert calls == [0.9]
+
+
+def test_warm_up_never_fails(monkeypatch):
+    from aiw_engine.__main__ import warm_up
+
+    warm_up()
+    monkeypatch.setattr(torch.optim, "AdamW", lambda *_: 1 / 0)
+    warm_up()

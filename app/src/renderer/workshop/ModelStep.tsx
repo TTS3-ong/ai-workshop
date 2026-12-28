@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import modelSource from '../../../../engine/src/aiw_engine/model.py?raw';
 import type { PresetSummary } from '../../shared/types';
+import { useEngine } from '../engine-cache';
 import { formatParams } from '../format';
 import { extractPythonClass } from './code';
 import { useDraft, useGoTo } from './context';
@@ -41,6 +42,21 @@ function SpeedLine({ preset, vocab }: { preset: Preset; vocab: number }) {
   );
 }
 
+/** The shape of a model, drawn to scale: a strip per layer, as wide as its embedding. */
+export function ModelShape({ layers, embd, widest }: { layers: number; embd: number; widest: number }) {
+  const W = 72;
+  const H = 48;
+  const pitch = Math.min(7, H / layers);
+  const w = Math.max(6, (W * embd) / widest);
+  return (
+    <svg className="model-shape" viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
+      {Array.from({ length: layers }, (_, i) => (
+        <rect key={i} x={(W - w) / 2} y={(H - layers * pitch) / 2 + i * pitch} width={w} height={pitch * 0.72} />
+      ))}
+    </svg>
+  );
+}
+
 function CustomSize({ vocab, onUse }: { vocab: number; onUse: (c: ModelChoice) => void }) {
   const [spec, setSpec] = useState<Spec>({ n_layer: 4, n_head: 4, n_embd: 128, block_size: 128 });
   const [batch, setBatch] = useState(16);
@@ -75,7 +91,7 @@ function CustomSize({ vocab, onUse }: { vocab: number; onUse: (c: ModelChoice) =
   );
   const usable = typeof result === 'object' && result !== null && result.fit.status !== 'too_big';
   return (
-    <details className="card">
+    <details className="group">
       <summary>Advanced: custom size</summary>
       <div className="custom-grid">
         {num('Layers', spec.n_layer, (n) => setSpec({ ...spec, n_layer: n }))}
@@ -110,15 +126,7 @@ export function ModelStep() {
   const [draft, setDraft] = useDraft();
   const goTo = useGoTo();
   const vocab = draft.tokenizer?.actualVocab ?? 2;
-  const [presets, setPresets] = useState<Preset[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void window.aiw.engineRequest<Preset[] & { error?: string }>('GET', `/presets?vocab_size=${vocab}`).then((r) => {
-      if (r.status === 200 && Array.isArray(r.data)) setPresets(r.data);
-      else setError((r.data as { error?: string })?.error ?? 'The sizes could not be loaded.');
-    });
-  }, [vocab]);
+  const { data: presets, error } = useEngine<Preset[]>(`/presets?vocab_size=${vocab}`, 'The sizes could not be loaded.');
 
   const chosen = draft.model;
   const shown: Spec =
@@ -128,6 +136,7 @@ export function ModelStep() {
           const p = presets?.find((x) => x.key === (chosen?.kind === 'preset' ? chosen.key : 'tiny'));
           return p ? { n_layer: p.n_layer, n_head: p.n_head, n_embd: p.n_embd, block_size: p.block_size } : { n_layer: 4, n_head: 4, n_embd: 128, block_size: 128 };
         })();
+  const widest = Math.max(1, ...(presets ?? []).map((p) => p.n_embd));
   const use = (m: ModelChoice) => setDraft(withModel(draft, m));
 
   const learn = (
@@ -168,28 +177,33 @@ export function ModelStep() {
         {(presets ?? []).map((p) => {
           const picked = chosen?.kind === 'preset' && chosen.key === p.key;
           return (
-            <article key={p.key} className={`card size ${picked ? 'picked' : ''} ${p.fit.status === 'too_big' ? 'too-big' : ''}`} aria-label={p.name}>
-              <div className="size-head">
-                <h3>{p.name}</h3>
-                <span className="params">{formatParams(p.params)} parameters</span>
+            <article key={p.key} className={`size ${picked ? 'picked' : ''} ${p.fit.status === 'too_big' ? 'too-big' : ''}`} aria-label={p.name}>
+              <ModelShape layers={p.n_layer} embd={p.n_embd} widest={widest} />
+              <div className="size-text">
+                <div className="size-head">
+                  <h3>{p.name}</h3>
+                  <span className="params">{formatParams(p.params)} parameters</span>
+                </div>
+                <p className="muted small">{p.blurb}</p>
+                <p className="small shape">
+                  {p.n_layer} layers, {p.n_head} heads, embedding size {p.n_embd}, context {p.block_size} tokens
+                </p>
               </div>
-              <p className="muted small">{p.blurb}</p>
-              <p className="small shape">
-                {p.n_layer} layers, {p.n_head} heads, embedding size {p.n_embd}, context {p.block_size} tokens
-              </p>
-              <FitLine fit={p.fit} />
-              <div className="row-actions">
-                <button
-                  className={picked ? 'primary' : ''}
-                  data-tour={p.key === 'tiny' ? 'use-tiny' : undefined}
-                  disabled={p.fit.status === 'too_big'}
-                  onClick={() =>
-                    use({ kind: 'preset', key: p.key, name: p.name, params: p.params, batchSize: p.batch_size, blockSize: p.block_size, suggestedSteps: p.suggested_steps })
-                  }
-                >
-                  Use {p.name}
-                </button>
-                {p.fit.status !== 'too_big' && <SpeedLine preset={p} vocab={vocab} />}
+              <div className="size-side">
+                <FitLine fit={p.fit} />
+                <div className="row-actions">
+                  {p.fit.status !== 'too_big' && <SpeedLine preset={p} vocab={vocab} />}
+                  <button
+                    className={picked ? 'primary' : ''}
+                    data-tour={p.key === 'tiny' ? 'use-tiny' : undefined}
+                    disabled={p.fit.status === 'too_big'}
+                    onClick={() =>
+                      use({ kind: 'preset', key: p.key, name: p.name, params: p.params, batchSize: p.batch_size, blockSize: p.block_size, suggestedSteps: p.suggested_steps })
+                    }
+                  >
+                    Use {p.name}
+                  </button>
+                </div>
               </div>
             </article>
           );

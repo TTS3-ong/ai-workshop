@@ -243,17 +243,24 @@ def test_pause_during_loss_check_stops_it_at_once(setup):
     assert setup.run.status == "paused" and t.model.training
 
 
+def count_written_tokens(model) -> list[int]:
+    """Counts the tokens the model writes, in a one-item list."""
+    orig, calls = model.stream, [0]
+
+    def stream(*a, **k):
+        for token in orig(*a, **k):
+            calls[0] += 1
+            yield token
+
+    model.stream = stream
+    return calls
+
+
 def test_pause_during_sample_stops_it_at_once(setup):
     cfg = TrainConfig(max_steps=100, batch_size=8, eval_every=1000, eval_batches=1, sample_every=5,
                       sample_tokens=500, checkpoint_every=1000)
     t = make_trainer(setup, cfg)
-    orig, calls = t.model.generate, [0]
-
-    def generate(*a, **k):
-        calls[0] += 1
-        return orig(*a, **k)
-
-    t.model.generate = generate
+    calls = count_written_tokens(t.model)
     events = []
     t.run_loop(events.append, lambda: calls[0] >= 3)
     assert "sample" not in {e["type"] for e in events}
@@ -277,13 +284,7 @@ def test_resume_redoes_a_sample_that_a_pause_interrupted(setup):
     cfg = TrainConfig(max_steps=20, batch_size=8, eval_every=1000, eval_batches=1, sample_every=10,
                       sample_tokens=50, checkpoint_every=1000)
     t = make_trainer(setup, cfg)
-    orig, calls = t.model.generate, [0]
-
-    def generate(*a, **k):
-        calls[0] += 1
-        return orig(*a, **k)
-
-    t.model.generate = generate
+    calls = count_written_tokens(t.model)
     t.run_loop(lambda e: None, lambda: t.step == 20 and calls[0] > 50)  # paused in the second sample
     assert setup.run.status == "paused" and [s["step"] for s in setup.run.samples()] == [10]
     make_trainer(setup, cfg).run_loop(lambda e: None, lambda: False)

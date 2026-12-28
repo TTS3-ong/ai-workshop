@@ -16,7 +16,7 @@ import numpy as np
 import torch
 
 from .data import get_batch
-from .model import GPT, ModelConfig
+from .model import GPT, ModelConfig, stream_tokens
 from .runs import Run
 from .tokenizers import Tokenizer
 
@@ -93,7 +93,7 @@ class TokenStream:
 
 
 class Trainer:
-    """Trains any model with forward(idx, targets) -> (logits, loss), generate(...) and block_size."""
+    """Trains any model with forward(idx, targets) -> (logits, loss), stream(...) or generate(...), and block_size."""
 
     def __init__(
         self,
@@ -180,16 +180,18 @@ class Trainer:
         else:
             start = self.tok.encode(self.sample_prompt)[-self.model.block_size:] or [0]
             prefix = self.sample_prompt
-        out = torch.tensor([start], dtype=torch.long, device=self.device)
+        idx = torch.tensor([start], dtype=torch.long, device=self.device)
+        written: list[int] = []
         self.model.eval()
         try:
             # One token at a time, so a pause never waits for the whole sample.
-            for _ in range(self.cfg.sample_tokens):
+            self._check_stop()
+            for token in stream_tokens(self.model, idx, self.cfg.sample_tokens, temperature=0.8, top_k=40):
+                written.append(token)
                 self._check_stop()
-                out = self.model.generate(out, 1, temperature=0.8, top_k=40)
         finally:
             self.model.train()
-        new = self.tok.decode(out[0, len(start):].tolist())
+        new = self.tok.decode(written)
         if self.sample_stop is not None and self.sample_stop in new:
             new = new[: new.index(self.sample_stop)]
         return prefix + new

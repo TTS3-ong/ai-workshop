@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useEngine } from '../engine-cache';
 import { useDraft } from './context';
 import { errorOf, LiveRun } from './LiveRun';
 import { StepFrame } from './StepFrame';
@@ -33,34 +34,27 @@ const learn = (
 
 function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
   const [draft] = useDraft();
-  const [models, setModels] = useState<Row[] | null>(null);
-  const [parentId, setParentId] = useState<string | null>(null);
+  const answer = useEngine<Row[]>('/runs', '');
+  const models = answer.error !== null ? [] : answer.data && practiceModels(answer.data);
+  /** The model picked here; until then the one shown in Training, or the newest. */
+  const [picked, setPicked] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null); // null: follow the model's name
   const [steps, setSteps] = useState('200');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const created = useRef<{ id: string; key: string } | null>(null);
 
-  useEffect(() => {
-    void window.aiw.engineRequest<Row[]>('GET', '/runs').then((r) => {
-      const list = r.status === 200 && Array.isArray(r.data) ? practiceModels(r.data) : [];
-      setModels(list);
-      setParentId(list.find((x) => x.id === draft.activeRunId)?.id ?? list[0]?.id ?? null);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   if (models === null) return <p className="muted">Loading your models…</p>;
   if (models.length === 0)
     return (
-      <div className="card">
+      <div className="group">
         <p>
           Train a model on <strong>Arithmetic (addition)</strong> or <strong>Arithmetic with worked steps</strong> first: choose one of them in
           step 1.
         </p>
       </div>
     );
-  const parent = models.find((x) => x.id === parentId) ?? models[0];
+  const parent = models.find((x) => x.id === picked) ?? models.find((x) => x.id === draft.activeRunId) ?? models[0];
   const nameText = name ?? `${parent.name} (practised)`;
   const maxSteps = Number(steps);
   const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;
@@ -94,11 +88,11 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
   }
 
   return (
-    <div className="card">
+    <section className="group form">
       <h3>Let your model practise</h3>
       <label className="field">
         <span>Model</span>
-        <select className="wide" value={parent.id} onChange={(e) => setParentId(e.target.value)}>
+        <select className="wide" value={parent.id} onChange={(e) => setPicked(e.target.value)}>
           {models.map((x) => (
             <option key={x.id} value={x.id}>
               {x.name}
@@ -125,7 +119,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
           {busy ? 'Starting…' : 'Start reward learning'}
         </button>
       </div>
-    </div>
+    </section>
   );
 }
 

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useEngine } from '../engine-cache';
 import { formatParams } from '../format';
 import { canUpgrade, upgradeName, type Project, type VersionRow } from './project-list';
 
@@ -40,7 +41,7 @@ export function ProjectCards({ projects, onUpgrade }: { projects: Project<Projec
       {projects.map((p) => {
         const newest = p.versions[p.versions.length - 1];
         return (
-          <article key={p.id} className="card project" aria-label={p.name}>
+          <article key={p.id} className="project" aria-label={p.name}>
             <div className="project-head">
               <h3>{p.name}</h3>
               <button aria-label={`Upgrade ${p.name}`} disabled={!canUpgrade(newest)} onClick={() => onUpgrade(p)}>
@@ -89,22 +90,16 @@ export function UpgradeDialog({
 }) {
   const newest = project.versions[project.versions.length - 1];
   const shape = newest.settings.model ?? { n_layer: 1, n_head: 1, n_embd: 8, block_size: 8 };
-  const [choices, setChoices] = useState<UpgradeChoice[] | null>(null);
+  const { data: choices, error: loadError } = useEngine<UpgradeChoice[]>(`/runs/${newest.id}/upgrades`, 'The sizes could not be loaded.');
   const [choice, setChoice] = useState<string | null>(null); // a preset key, or 'custom'
   const [custom, setCustom] = useState<Record<string, string>>(
     Object.fromEntries(SHAPE_FIELDS.map(([k]) => [k, String(shape[k])])),
   );
   const [name, setName] = useState(upgradeName(project));
   const [steps, setSteps] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [upgradeError, setError] = useState<string | null>(null);
+  const error = upgradeError ?? loadError;
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    void window.aiw.engineRequest<UpgradeChoice[] & { error?: string }>('GET', `/runs/${newest.id}/upgrades`).then((r) => {
-      if (r.status === 200 && Array.isArray(r.data)) setChoices(r.data);
-      else setError((r.data as { error?: string } | null)?.error ?? 'The sizes could not be loaded.');
-    });
-  }, [newest.id]);
 
   const usable = (c: UpgradeChoice) => !c.problem && c.fit.status !== 'too_big';
   const pick = (c: UpgradeChoice | 'custom') => {

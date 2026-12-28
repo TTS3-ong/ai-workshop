@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import threading
 from pathlib import Path
 
 import torch
@@ -21,6 +22,7 @@ from platformdirs import user_data_dir
 from .api import create_app
 
 HOST = "127.0.0.1"  # local only: nothing outside this computer can reach the engine
+WARM_UP_AFTER = 3.0  # seconds
 
 
 def _percent(value: str) -> int:
@@ -50,6 +52,12 @@ def _parser() -> argparse.ArgumentParser:
 
 def build_uvicorn_config(port: int, data_dir: Path) -> uvicorn.Config:
     return uvicorn.Config(create_app(data_dir), host=HOST, port=port, log_level="info")
+
+
+def warm_up() -> None:
+    """Load the parts of PyTorch that the first training run needs (about a second), so its start doesn't wait."""
+    with contextlib.suppress(Exception):
+        torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1))])
 
 
 def build_server(argv: list[str]) -> uvicorn.Server:
@@ -84,7 +92,11 @@ def build_server(argv: list[str]) -> uvicorn.Server:
 def main(argv: list[str] | None = None) -> None:
     import sys
 
-    build_server(sys.argv[1:] if argv is None else argv).run()
+    server = build_server(sys.argv[1:] if argv is None else argv)
+    later = threading.Timer(WARM_UP_AFTER, warm_up)  # not at once: the app's first requests come first
+    later.daemon = True
+    later.start()
+    server.run()
 
 
 if __name__ == "__main__":

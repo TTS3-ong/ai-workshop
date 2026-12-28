@@ -10,6 +10,7 @@ Read top to bottom:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 
 import torch
@@ -34,6 +35,25 @@ class ModelConfig:
         return cls(**d)
 
 
+class Notes:
+    """What one attention layer worked out about the tokens it has read, so writing the next one needn't redo it."""
+
+    def __init__(self, room: int):
+        self.room = room  # the most tokens it can hold
+        self.read = 0
+        self.k = self.v = None
+
+    def add(self, k: torch.Tensor, v: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Store the new tokens' keys and values; returns those of every token so far."""
+        if self.k is None:
+            B, H, _, D = k.shape
+            self.k, self.v = k.new_empty(B, H, self.room, D), v.new_empty(B, H, self.room, D)
+        start, self.read = self.read, self.read + k.shape[2]
+        self.k[:, :, start : self.read] = k
+        self.v[:, :, start : self.read] = v
+        return self.k[:, :, : self.read], self.v[:, :, : self.read]
+
+
 class CausalSelfAttention(nn.Module):
     """Each token gathers information from itself and the tokens before it."""
 
@@ -45,14 +65,16 @@ class CausalSelfAttention(nn.Module):
         self.proj = nn.Linear(cfg.n_embd, cfg.n_embd)
         self.dropout = cfg.dropout
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, notes: Notes | None = None) -> torch.Tensor:
         B, T, C = x.shape
         q, k, v = self.qkv(x).split(C, dim=2)
         # split the vectors into heads: (B, heads, T, head_size)
         q, k, v = (t.view(B, T, self.n_head, C // self.n_head).transpose(1, 2) for t in (q, k, v))
-        # is_causal=True hides future tokens, so the model can't cheat
+        if notes is not None:  # writing: earlier tokens were read before
+            k, v = notes.add(k, v)
+        # is_causal=True hides future tokens, so the model can't cheat (a single new token has none)
         y = F.scaled_dot_product_attention(
-            q, k, v, is_causal=True, dropout_p=self.dropout if self.training else 0.0
+            q, k, v, is_causal=notes is None or T > 1, dropout_p=self.dropout if self.training else 0.0
         )
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         return self.proj(y)
@@ -81,8 +103,8 @@ class Block(nn.Module):
         self.ln2 = nn.LayerNorm(cfg.n_embd)
         self.mlp = MLP(cfg)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x + self.attn(self.ln1(x))
+    def forward(self, x: torch.Tensor, notes: Notes | None = None) -> torch.Tensor:
+        x = x + self.attn(self.ln1(x), notes)
         x = x + self.mlp(self.ln2(x))
         return x
 
@@ -151,9 +173,55 @@ class GPT(nn.Module):
         top_k: int | None = None,
     ) -> torch.Tensor:
         """Write new tokens one at a time, each time picking from the model's guesses."""
+        reader = Reader(self)
         for _ in range(max_new_tokens):
-            context = idx[:, -self.cfg.block_size :]  # the model only sees block_size tokens
-            logits, _ = self(context)
-            next_id = sample_next(logits[:, -1, :], temperature, top_k)
+            next_id = sample_next(reader(idx), temperature, top_k)
             idx = torch.cat((idx, next_id), dim=1)
         return idx
+
+    @torch.no_grad()
+    def stream(
+        self, idx: torch.Tensor, max_new_tokens: int, temperature: float = 1.0, top_k: int | None = None
+    ) -> Iterator[int]:
+        """Like generate for one text, but hands out each new token id as soon as it is picked."""
+        reader = Reader(self)
+        for _ in range(max_new_tokens):
+            next_id = sample_next(reader(idx), temperature, top_k)
+            yield int(next_id)
+            idx = torch.cat((idx, next_id), dim=1)
+
+
+class Reader:
+    """Scores the next token of a growing text, reading only the tokens it hasn't seen yet.
+
+    Call it with the whole text each time. Once the text is longer than the model's
+    context every position shifts, so from there on it reads the full window again.
+    """
+
+    def __init__(self, model: GPT):
+        self.model = model
+        self.notes = [Notes(model.block_size) for _ in model.blocks]
+
+    @torch.no_grad()
+    def __call__(self, idx: torch.Tensor) -> torch.Tensor:
+        m, T = self.model, idx.shape[1]
+        fits = T <= m.block_size
+        start = self.notes[0].read if fits else 0
+        new = idx[:, start:] if fits else idx[:, -m.block_size :]
+        pos = torch.arange(start, start + new.shape[1], device=idx.device)
+        x = m.drop(m.tok_emb(new) + m.pos_emb(pos))
+        for block, notes in zip(m.blocks, self.notes):
+            x = block(x, notes if fits else None)
+        return m.head(m.ln_f(x[:, -1, :]))  # (B, vocab): only the last position is needed
+
+
+def stream_tokens(
+    model: nn.Module, idx: torch.Tensor, max_new_tokens: int, temperature: float = 1.0, top_k: int | None = None
+) -> Iterator[int]:
+    """New token ids one at a time, from any model with stream(...) or only generate(...)."""
+    if hasattr(model, "stream"):
+        yield from model.stream(idx, max_new_tokens, temperature=temperature, top_k=top_k)
+        return
+    for _ in range(max_new_tokens):
+        idx = model.generate(idx, 1, temperature=temperature, top_k=top_k)
+        yield int(idx[0, -1])

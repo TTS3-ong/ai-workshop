@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DOWNLOADABLE } from '../../shared/catalog';
 import type { DatasetEvent, EngineResponse, PresetSummary } from '../../shared/types';
+import { reload, useEngine, useLast } from '../engine-cache';
 import { formatBytes, formatParams } from '../format';
 import { ChatFormatDiagram } from './ChatFormatDiagram';
 import { CloseAppsWarning } from './CloseAppsWarning';
@@ -56,22 +57,20 @@ const learn = (
 
 /** The conversation sets, with a download card for the larger one. */
 function Conversations({ value, onChange }: { value: ChatDataset | null; onChange: (d: ChatDataset) => void }) {
-  const [sets, setSets] = useState<ChatDataset[]>([]);
+  const sets = useEngine<ChatDataset[]>('/chat-datasets', '').data;
   const [dl, setDl] = useState<Record<string, { received: number; total: number | null } | { error: string }>>({});
   const changed = useRef(onChange);
   changed.current = onChange;
   const chosen = useRef(value);
   chosen.current = value;
 
-  const load = async () => {
-    const r = await window.aiw.engineRequest<ChatDataset[]>('GET', '/chat-datasets');
-    if (r.status !== 200 || !Array.isArray(r.data)) return;
-    setSets(r.data);
-    const keep = r.data.find((d) => d.source === chosen.current?.source && !d.error);
-    if (!keep && r.data[0]) changed.current(r.data[0]);
-  };
+  // Without a choice, or when the chosen set is gone, the first one is taken.
   useEffect(() => {
-    void load();
+    if (!sets) return;
+    const keep = sets.find((d) => d.source === chosen.current?.source && !d.error);
+    if (!keep && sets[0]) changed.current(sets[0]);
+  }, [sets]);
+  useEffect(() => {
     return window.aiw.onDatasetEvent((e: DatasetEvent) => {
       setDl((d) => {
         const next = { ...d };
@@ -80,16 +79,16 @@ function Conversations({ value, onChange }: { value: ChatDataset | null; onChang
         else delete next[e.key];
         return next;
       });
-      if (e.type === 'done') void load();
+      if (e.type === 'done') void reload('/chat-datasets');
     });
   }, []);
 
-  const downloadable = DOWNLOADABLE.filter((x) => x.folder === 'chat' && !sets.some((d) => !d.builtin && d.key === x.key));
+  const downloadable = DOWNLOADABLE.filter((x) => x.folder === 'chat' && !sets?.some((d) => !d.builtin && d.key === x.key));
   return (
-    <div className="card">
+    <section className="group">
       <h3>Conversations to learn from</h3>
-      <div className="choices" role="radiogroup" aria-label="Conversations">
-        {sets.map((d) => (
+      <div className="choices listed" role="radiogroup" aria-label="Conversations">
+        {sets?.map((d) => (
           <button
             key={d.source}
             role="radio"
@@ -136,37 +135,23 @@ function Conversations({ value, onChange }: { value: ChatDataset | null; onChang
           </div>
         );
       })}
-    </div>
+    </section>
   );
 }
 
 /** The first conversations as the model will see them, with the trained words highlighted. */
 function ConversationPreview({ source, target }: { source: string; target: PreviewTarget }) {
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const targetKey = JSON.stringify(target);
-  useEffect(() => {
-    let current = true;
-    setPreview(null);
-    setError(null);
-    void window.aiw.engineRequest<Preview>('POST', '/chat-datasets/preview', { source, ...target }).then((r) => {
-      if (!current) return;
-      if (r.status === 200) setPreview(r.data);
-      else setError(errorOf(r, 'These conversations could not be read.'));
-    });
-    return () => {
-      current = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, targetKey]);
+  const { data, error } = useEngine<Preview>('/chat-datasets/preview', 'These conversations could not be read.', { source, ...target });
+  // The conversations shown before stay until the new ones are there.
+  const preview = useLast(data);
 
   return (
-    <section className="card" aria-label="Conversation preview">
+    <section className="group reading" aria-label="Conversation preview">
       <h3>What the model will see</h3>
       {error && <p className="error-text">{error}</p>}
       {!preview && !error && <p className="muted small">Reading the conversations…</p>}
-      {preview && (
-        <>
+      {preview && !error && (
+        <div className="paper sheet-of-text" aria-busy={!data}>
           <ol className="chat-examples">
             {preview.examples.slice(0, 2).map((segments, i) => (
               <li key={i}>
@@ -185,7 +170,7 @@ function ConversationPreview({ source, target }: { source: string; target: Previ
               left out.
             </p>
           )}
-        </>
+        </div>
       )}
     </section>
   );
@@ -193,6 +178,8 @@ function ConversationPreview({ source, target }: { source: string; target: Previ
 
 /** Conversations, preview and settings, then "Start fine-tuning". Shared by both tracks. */
 export function FinetuneForm(props: {
+  /** The model it starts from, above the conversations. */
+  start: ReactNode;
   title: string;
   target: PreviewTarget;
   defaultName: string;
@@ -259,94 +246,90 @@ export function FinetuneForm(props: {
   }
 
   return (
-    <>
-      <Conversations value={dataset} onChange={setDataset} />
-      {dataset && <ConversationPreview source={dataset.source} target={props.target} />}
-      <div className="card">
-        <h3>{props.title}</h3>
-        <label className="field">
-          <span>Name</span>
-          <input type="text" className="wide" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
-        </label>
-        <label className="field">
-          <span>Fine-tuning steps</span>
-          <input type="number" min={1} max={MAX_STEPS} value={stepsText} onChange={(e) => setSteps(e.target.value)} />
-        </label>
-        {!stepsOk && <p className="error-text small">Fine-tuning steps must be a whole number from 1 to 10,000,000.</p>}
-        <details className="advanced">
-          <summary>Advanced</summary>
+    <div className="split">
+      <div className="tools">
+        {props.start}
+        <Conversations value={dataset} onChange={setDataset} />
+        <section className="group form">
+          <h3>{props.title}</h3>
           <label className="field">
-            <span>Learning rate</span>
-            <input type="text" value={lr} onChange={(e) => setLr(e.target.value)} />
+            <span>Name</span>
+            <input type="text" className="wide" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
           </label>
-          {!lrOk && <p className="error-text small">The learning rate must be a number above 0 and at most 1.</p>}
           <label className="field">
-            <span>Batch size</span>
-            <input type="number" min={1} max={4096} value={batch} onChange={(e) => setBatch(e.target.value)} />
+            <span>Fine-tuning steps</span>
+            <input type="number" min={1} max={MAX_STEPS} value={stepsText} onChange={(e) => setSteps(e.target.value)} />
           </label>
-          {!batchOk && <p className="error-text small">Batch size must be a whole number from 1 to 4096.</p>}
-        </details>
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-        <CloseAppsWarning params={props.params} />
-        <div className="actions">
-          <button className="primary" disabled={!ok || busy} onClick={() => void start()}>
-            {busy ? 'Starting…' : 'Start fine-tuning'}
-          </button>
-        </div>
+          {!stepsOk && <p className="error-text small">Fine-tuning steps must be a whole number from 1 to 10,000,000.</p>}
+          <details className="advanced">
+            <summary>Advanced</summary>
+            <label className="field">
+              <span>Learning rate</span>
+              <input type="text" value={lr} onChange={(e) => setLr(e.target.value)} />
+            </label>
+            {!lrOk && <p className="error-text small">The learning rate must be a number above 0 and at most 1.</p>}
+            <label className="field">
+              <span>Batch size</span>
+              <input type="number" min={1} max={4096} value={batch} onChange={(e) => setBatch(e.target.value)} />
+            </label>
+            {!batchOk && <p className="error-text small">Batch size must be a whole number from 1 to 4096.</p>}
+          </details>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <CloseAppsWarning params={props.params} />
+          <div className="actions">
+            <button className="primary" disabled={!ok || busy} onClick={() => void start()}>
+              {busy ? 'Starting…' : 'Start fine-tuning'}
+            </button>
+          </div>
+        </section>
       </div>
-    </>
+      {dataset && <ConversationPreview source={dataset.source} target={props.target} />}
+    </div>
   );
 }
 
 /** Track 1: a model trained in step 4 (or an earlier fine-tune of one). */
 function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
   const [draft] = useDraft();
-  const [runs, setRuns] = useState<RunRow[] | null>(null);
-  const [parentId, setParentId] = useState<string | null>(null);
-
-  useEffect(() => {
-    void window.aiw.engineRequest<RunRow[]>('GET', '/runs').then((r) => {
-      const list = r.status === 200 && Array.isArray(r.data) ? r.data.filter((x) => x.has_checkpoint && x.kind !== 'open') : [];
-      setRuns(list);
-      setParentId(list.find((x) => x.id === draft.activeRunId)?.id ?? list[0]?.id ?? null);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const answer = useEngine<RunRow[]>('/runs', '');
+  const runs = answer.error !== null ? [] : (answer.data?.filter((x) => x.has_checkpoint && x.kind !== 'open') ?? null);
+  /** The model picked here; until then the one shown in Training, or the newest. */
+  const [picked, setPicked] = useState<string | null>(null);
 
   if (runs === null) return <p className="muted">Loading your models…</p>;
   if (runs.length === 0) return <p className="muted">Train a model in step 4 first, or choose an open model.</p>;
-  const parent = runs.find((x) => x.id === parentId) ?? runs[0];
+  const parent = runs.find((x) => x.id === picked) ?? runs.find((x) => x.id === draft.activeRunId) ?? runs[0];
 
   return (
-    <>
-      <div className="card">
-        <h3>Start from your model</h3>
-        <label className="field">
-          <span>Model</span>
-          <select className="wide" value={parent.id} onChange={(e) => setParentId(e.target.value)}>
-            {runs.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <FinetuneForm
-        title={`Fine-tune ${parent.name}`}
-        target={{ run_id: parent.id }}
-        defaultName={`${parent.name} (chat)`}
-        defaultLr="1e-4"
-        defaultBatch={Math.min(parent.settings.train.batch_size, 16)}
-        params={parent.params ?? null}
-        create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/runs/${parent.id}/finetune`, body)}
-        onStarted={onStarted}
-      />
-    </>
+    <FinetuneForm
+      start={
+        <section className="group">
+          <h3>Start from your model</h3>
+          <label className="field">
+            <span>Model</span>
+            <select className="wide" value={parent.id} onChange={(e) => setPicked(e.target.value)}>
+              {runs.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+      }
+      title={`Fine-tune ${parent.name}`}
+      target={{ run_id: parent.id }}
+      defaultName={`${parent.name} (chat)`}
+      defaultLr="1e-4"
+      defaultBatch={Math.min(parent.settings.train.batch_size, 16)}
+      params={parent.params ?? null}
+      create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/runs/${parent.id}/finetune`, body)}
+      onStarted={onStarted}
+    />
   );
 }
 
@@ -366,18 +349,11 @@ type ModelDownload = { received: number; total: number | null } | { error: strin
 
 /** Track 2: a small model others pretrained, downloaded once. */
 function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
-  const [models, setModels] = useState<OpenModel[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: models, error } = useEngine<OpenModel[]>('/open-models', 'The open models could not be listed.');
   const [dl, setDl] = useState<Record<string, ModelDownload>>({});
   const [chosen, setChosen] = useState<OpenModel | null>(null);
 
-  const load = async () => {
-    const r = await window.aiw.engineRequest<OpenModel[]>('GET', '/open-models');
-    if (r.status === 200 && Array.isArray(r.data)) setModels(r.data);
-    else setError(errorOf(r, 'The open models could not be listed.'));
-  };
   useEffect(() => {
-    void load();
     return window.aiw.onModelEvent((e: DatasetEvent) => {
       setDl((d) => {
         const next = { ...d };
@@ -386,7 +362,7 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
         else delete next[e.key];
         return next;
       });
-      if (e.type === 'done' || e.type === 'cancelled' || e.type === 'error') void load();
+      if (e.type === 'done' || e.type === 'cancelled' || e.type === 'error') void reload('/open-models');
     });
   }, []);
 
@@ -394,27 +370,27 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
   if (!models) return <p className="muted">Loading the open models…</p>;
   if (chosen) {
     return (
-      <>
-        <div className="card">
-          <h3>Start from {chosen.name}</h3>
-          <p className="muted small">
-            {formatParams(chosen.params)} parameters, pretrained by others. Licence: {chosen.license}.
-          </p>
-          <div className="row-actions">
-            <button onClick={() => setChosen(null)}>Choose another model</button>
-          </div>
-        </div>
-        <FinetuneForm
-          title={`Fine-tune ${chosen.name}`}
-          target={{ open_model: chosen.key }}
-          defaultName={`${chosen.name} (chat)`}
-          defaultLr="3e-5"
-          defaultBatch={chosen.batch_size}
-          params={chosen.params}
-          create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/open-models/${chosen.key}/runs`, body)}
-          onStarted={onStarted}
-        />
-      </>
+      <FinetuneForm
+        start={
+          <section className="group">
+            <h3>Start from {chosen.name}</h3>
+            <p className="muted small">
+              {formatParams(chosen.params)} parameters, pretrained by others. Licence: {chosen.license}.
+            </p>
+            <div className="row-actions">
+              <button onClick={() => setChosen(null)}>Choose another model</button>
+            </div>
+          </section>
+        }
+        title={`Fine-tune ${chosen.name}`}
+        target={{ open_model: chosen.key }}
+        defaultName={`${chosen.name} (chat)`}
+        defaultLr="3e-5"
+        defaultBatch={chosen.batch_size}
+        params={chosen.params}
+        create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/open-models/${chosen.key}/runs`, body)}
+        onStarted={onStarted}
+      />
     );
   }
 
@@ -424,42 +400,46 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
         const tooBig = m.fit.status === 'too_big';
         const state = dl[m.key];
         return (
-          <article key={m.key} className={`card size ${tooBig ? 'too-big' : ''}`} aria-label={m.name}>
-            <div className="size-head">
-              <h3>{m.name}</h3>
-              <span className="params">{formatParams(m.params)} parameters</span>
+          <article key={m.key} className={`size ${tooBig ? 'too-big' : ''}`} aria-label={m.name}>
+            <div className="size-text">
+              <div className="size-head">
+                <h3>{m.name}</h3>
+                <span className="params">{formatParams(m.params)} parameters</span>
+              </div>
+              <p className="muted small">{m.blurb}</p>
+              <p className="small shape">
+                Licence: {m.license}. Download: {formatBytes(m.approx_bytes)}
+              </p>
             </div>
-            <p className="muted small">{m.blurb}</p>
-            <p className="small shape">
-              Licence: {m.license}. Download: {formatBytes(m.approx_bytes)}
-            </p>
-            <FitLine fit={m.fit} />
-            {m.downloaded ? (
-              <div className="row-actions">
-                <button className="primary" disabled={tooBig} onClick={() => setChosen(m)}>
-                  Use {m.name}
-                </button>
-              </div>
-            ) : state && 'received' in state ? (
-              <div className="row-actions">
-                <progress aria-label={`Downloading ${m.name}`} value={state.received} max={state.total ?? m.approx_bytes} />
-                <span className="muted small">{formatBytes(state.received)}</span>
-                <button onClick={() => void window.aiw.cancelModelDownload(m.key)}>Cancel</button>
-              </div>
-            ) : (
-              <div className="row-actions">
-                <button
-                  disabled={tooBig}
-                  onClick={() => {
-                    setDl((d) => ({ ...d, [m.key]: { received: 0, total: null } }));
-                    void window.aiw.downloadOpenModel(m.key);
-                  }}
-                >
-                  Download (~{Math.round(m.approx_bytes / 1e6)} MB)
-                </button>
-                {state && 'error' in state && <p className="error-text small">{state.error}</p>}
-              </div>
-            )}
+            <div className="size-side">
+              <FitLine fit={m.fit} />
+              {m.downloaded ? (
+                <div className="row-actions">
+                  <button className="primary" disabled={tooBig} onClick={() => setChosen(m)}>
+                    Use {m.name}
+                  </button>
+                </div>
+              ) : state && 'received' in state ? (
+                <div className="row-actions">
+                  <progress aria-label={`Downloading ${m.name}`} value={state.received} max={state.total ?? m.approx_bytes} />
+                  <span className="muted small">{formatBytes(state.received)}</span>
+                  <button onClick={() => void window.aiw.cancelModelDownload(m.key)}>Cancel</button>
+                </div>
+              ) : (
+                <div className="row-actions">
+                  <button
+                    disabled={tooBig}
+                    onClick={() => {
+                      setDl((d) => ({ ...d, [m.key]: { received: 0, total: null } }));
+                      void window.aiw.downloadOpenModel(m.key);
+                    }}
+                  >
+                    Download (~{Math.round(m.approx_bytes / 1e6)} MB)
+                  </button>
+                  {state && 'error' in state && <p className="error-text small">{state.error}</p>}
+                </div>
+              )}
+            </div>
           </article>
         );
       })}
@@ -475,16 +455,16 @@ function TrackChoice({ value, onChange }: { value: Track; onChange: (t: Track) =
     { key: 'open', label: 'An open model', note: 'A small model others pretrained, downloaded once' },
   ];
   return (
-    <div className="card">
+    <section className="group">
       <h3>Which model becomes your chatbot?</h3>
-      <div className="choices" role="radiogroup" aria-label="Start from">
+      <div className="choices tiles" role="radiogroup" aria-label="Start from">
         {options.map((o) => (
           <button key={o.key} role="radio" aria-label={o.label} aria-checked={value === o.key} className="choice" onClick={() => onChange(o.key)}>
             <span className="choice-name">{o.label}</span> <span className="muted small">{o.note}</span>
           </button>
         ))}
       </div>
-    </div>
+    </section>
   );
 }
 
