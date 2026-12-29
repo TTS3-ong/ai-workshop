@@ -71,6 +71,8 @@ SKILLS = {
     "not told": lambda r: _about_the_user(r, False),
 }
 
+ABOUT_THE_USER = ("memory", "not told")
+
 
 def chat_task(r: random.Random, skill: str) -> tuple[str, list[str]]:
     """The prompt of a new task, and every answer that is right."""

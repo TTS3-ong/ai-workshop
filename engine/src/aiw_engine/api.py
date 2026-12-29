@@ -764,7 +764,7 @@ def create_app(
                     if parent is not None:  # start from the parent's weights; a resume loads this run's own
                         model.load_state_dict(parent.load_checkpoint()["model"])
                     chat = s.get("tasks") == "chat"
-                    tasks = ChatTasks(tok, s.get("clean")) if chat else Sums(bool(_worked_steps(s["source"])), s.get("clean"))
+                    tasks = ChatTasks(tok, s.get("clean"), bool(s.get("memory"))) if chat else Sums(bool(_worked_steps(s["source"])), s.get("clean"))
                     trainer = PracticeTrainer(
                         run, tc, tok, model, hw().device, tasks=tasks, tries=CHAT_TRIES if chat else TRIES,
                         ckpt_meta={"model_cfg": cfg.to_dict()},

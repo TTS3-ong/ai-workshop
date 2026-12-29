@@ -17,7 +17,7 @@ import torch.nn.functional as F
 
 from .arithmetic import problem, read_answer
 from .chat import clean_for_chat, drop_unknown
-from .chat_tasks import SKILLS, chat_task, is_right
+from .chat_tasks import ABOUT_THE_USER, SKILLS, chat_task, is_right
 from .data import CleanOptions, clean_text
 from .model import Reader
 from .runs import Run
@@ -58,13 +58,18 @@ class Sums:
 
 
 class ChatTasks:
-    """All skills in equal parts. Tasks the model's tokenizer can't write are left out."""
+    """Tasks of all skills. Those the model's tokenizer can't write are left out,
+    and without `notes` those about the user: only a bot with a memory learned to use notes.
 
-    def __init__(self, tok: Tokenizer, clean: dict | None = None):
+    Memory comes up twice as often as the others. In equal parts with "not told", a small model learned to
+    say "You did not tell me yet" about things it was told: 39 instead of 59 of 80 right. This way it got 65.
+    """
+
+    def __init__(self, tok: Tokenizer, clean: dict | None = None, notes: bool = True):
         self.tok, self.clean = tok, clean
         self.max_answer = 80  # the longest answer is 64 characters
         rng = random.Random(TEST_SEED)
-        self.skills = [s for s in SKILLS if any(self._try(rng, s) for _ in range(50))]
+        self.skills = [s for s in SKILLS if (notes or s not in ABOUT_THE_USER) and any(self._try(rng, s) for _ in range(50))]
         if not self.skills:
             raise ValueError("This model can't write any of the chat tasks.")
         self.test, self._tested = [], frozenset()
@@ -86,7 +91,7 @@ class ChatTasks:
                 return task
 
     def new(self, rng: random.Random) -> Task:
-        return self._task(rng, rng.choice(self.skills))
+        return self._task(rng, rng.choice(self.skills + [s for s in self.skills if s == "memory"]))
 
 
 def advantages(rewards: torch.Tensor, tries: int) -> torch.Tensor:

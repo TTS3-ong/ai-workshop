@@ -61,3 +61,13 @@ def test_tasks_the_tokenizer_cannot_write_are_left_out():
     assert not any(c.isdigit() for _ in range(500) for c in tasks.new(r).prompt)
     with pytest.raises(ValueError):
         ChatTasks(CharTokenizer.train("abc\n"))
+
+
+def test_only_bots_with_a_memory_practise_to_use_notes():
+    tok = CharTokenizer.train("\n" + "".join(map(chr, range(32, 127))))
+    r = random.Random(0)
+    without = ChatTasks(tok, notes=False)
+    assert len(without.skills) == 6 and not any("Notes: " in without.new(r).prompt for _ in range(500))
+    tasks = ChatTasks(tok)
+    about = [p for p in (tasks.new(r).prompt for _ in range(1800)) if "Notes: " in p]
+    assert len(about) == pytest.approx(600, abs=90)  # three of nine: memory comes up twice as often as each other skill

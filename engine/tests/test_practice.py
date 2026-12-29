@@ -169,13 +169,15 @@ def test_who_knows_sums():
 
 def test_a_chat_model_practises_chat_tasks(client):
     chat = chat_tuned(client, arithmetic_model(client, source=["shakespeare", "arithmetic"]), dataset="everyday-chat")
-    run = client.post(f"/runs/{chat['id']}/practice", json={"name": "Better", "tasks": "chat", "train": {"max_steps": 2, "batch_size": 2, **FAST}}).json()
+    run = client.post(f"/runs/{chat['id']}/practice", json={"name": "Better", "tasks": "chat", "train": {"max_steps": 5, "batch_size": 2, **FAST}}).json()
     s = run["settings"]
     assert (s["tasks"], s["dataset"], s["memory"], s["keeps_sums"]) == ("chat", "everyday-chat", True, True)
     assert client.post(f"/runs/{run['id']}/start").status_code == 200
     wait_status(client, run["id"], "finished", timeout=120)
     d = client.get(f"/runs/{run['id']}").json()
-    assert d["metrics"]
+    assert [m["step"] for m in d["metrics"]] == [0, 5]
+    text = d["samples"][0]["text"]
+    assert text.startswith("User: ") and text.count("Assistant: ") >= 3 and text.count("✓") + text.count("✗") >= 3
     # It can practise again, chat or sums.
     assert client.post(f"/runs/{run['id']}/practice", json={"name": "Again", "tasks": "chat"}).status_code == 200
     assert client.post(f"/runs/{run['id']}/practice", json={"name": "Sums"}).status_code == 200
