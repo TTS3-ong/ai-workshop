@@ -9,9 +9,11 @@ takes from the question instead of learning whole conversations by heart.
 from __future__ import annotations
 
 import random
+import re
 from functools import lru_cache
 
 CONVERSATIONS = 24_000
+WITH_NOTES = 6_000  # more conversations, which start with notes about the user (see memory.py)
 ROOM = 440  # letters in one conversation, so it fits in the context of a Medium model that reads letters
 
 Turn = tuple[str, str]  # what the user says, what the assistant answers
@@ -652,8 +654,100 @@ def conversation(r: random.Random) -> list[Turn]:
     return [(typed(r, q), x) for q, x in turns]
 
 
+# --- with notes ---------------------------------------------------------------
+TOLD = {  # what the user can ask about: how, and what the assistant says when no note tells it
+    "name": (["What is my name?", "What's my name?", "Do you know my name?", "Who am I?", "Do you remember my name?", "Do you still know my name?"], "What is your name?"),
+    "home": (["Where do I live?", "Do you know where I live?", "Which city do I live in?"], "Where do you live?"),
+    "from": (["Where am I from?", "Do you know where I am from?", "Where do I come from?"], "Where are you from?"),
+    "age": (["How old am I?", "Do you know how old I am?", "What is my age?"], "How old are you?"),
+    "job": (["What is my job?", "What do I do for work?", "Do you know my job?"], "What do you do?"),
+    "like": (["What do I like?", "Do you remember what I like?", "Do you know what I like?", "What are my hobbies?"], "What do you like?"),
+    "favorite color": (["What is my favorite color?", "Do you know my favorite color?", "Which color do I like most?"], "Which color do you like most?"),
+    "favorite food": (["What is my favorite food?", "Do you know my favorite food?", "What do I like to eat?"], "What do you like to eat?"),
+    "favorite animal": (["What is my favorite animal?", "Do you know my favorite animal?"], "Which animal do you like most?"),
+    "pet": (["What is the name of my {p}?", "What is my {p} called?", "What's my {p}'s name?", "Do you remember the name of my {p}?"], "What is the name of your {p}?"),
+    "family": (["What is the name of my {p}?", "What is my {p} called?", "What's my {p}'s name?"], "What is the name of your {p}?"),
+}
+PETS = ["dog", "cat", "rabbit", "horse", "mouse", "hen", "turtle", "bird", "hamster"]
+FAMILY = ["brother", "sister", "mother", "father", "friend"]
+LIKED = [x.replace("my", "your") for x in HOBBIES] + FOODS + "dogs cats horses birds rabbits flowers music books snow tea coffee trains cars".split()
+
+
+def note(r, about: str, p: str) -> str:
+    """A note about the user, in the words memory.py uses."""
+    city = r.choice(CAPITALS).split(":")[1] if r.random() < 0.6 else cap(invented(r))
+    return {
+        "name": lambda: f"Your name is {a_name(r)}.",
+        "home": lambda: f"You live in {city}.",
+        "from": lambda: f"You are from {r.choice([city, r.choice(CAPITALS).split(':')[0]])}.",
+        "age": lambda: f"You are {r.randint(5, 90)} years old.",
+        "job": lambda: f"You are {a(r.choice(LISTS['jobs']))}.",
+        "like": lambda: " ".join(f"You {r.choice(['like', 'like', 'like', 'do not like'])} {x}." for x in r.sample(LIKED, r.choice([1, 1, 2, 3]))),
+        "favorite color": lambda: f"Your favorite color is {r.choice(LISTS['colors'])}.",
+        "favorite food": lambda: f"Your favorite food is {r.choice(FOODS)}.",
+        "favorite animal": lambda: f"Your favorite animal is the {r.choice(list(ANIMALS))}.",
+        "pet": lambda: f"You have {a(p)} named {a_name(r)}.",
+        "family": lambda: f"Your {p} is called {a_name(r)}.",
+    }[about]()
+
+
+def asked_about(r, notes: dict[str, tuple[str, str]], about: str, p: str) -> Turn:
+    """A question about the user. The answer is in the notes, or the assistant says that it does not know."""
+    asks, ask_back = TOLD[about]
+    q = r.choice(asks).format(p=p)
+    if about in notes and notes[about][1] == p:
+        text = notes[about][0]
+        return q, f"Your {p} is called {text[:-1].split()[-1]}." if about == "pet" else text
+    return q, r.choice(["You did not tell me yet. ", "I don't know that yet. "]) + ask_back.format(p=p)
+
+
+def with_notes(r: random.Random) -> tuple[str, list[Turn]]:
+    """A conversation that starts with notes. Most ask for one of them; in the rest the notes don't matter."""
+    things = {about: r.choice(PETS) if about == "pet" else r.choice(FAMILY) if about == "family" else "" for about in TOLD}
+    some = r.sample(list(TOLD), r.choice([1, 2, 2, 3, 3, 4, 5]))
+    if "name" not in some and r.random() < 0.5:
+        some[0] = "name"
+        r.shuffle(some)
+    notes = {about: (note(r, about, things[about]), things[about]) for about in some}
+    name = notes["name"][0][:-1].split()[-1] if "name" in notes else None
+    turns: list[Turn] = []
+    if r.random() < 0.35:  # it says hello like someone who knows you
+        hello = r.choice(["Hello!", "Hi!", "Hey!", "Hi there!", "Hello again!", "Good morning!"])
+        back = f"Hello{', ' + name if name else ''}!"
+        more = "How are you today?"
+        if "pet" in notes and r.random() < 0.7:
+            more = f"How is your {things['pet']} {notes['pet'][0][:-1].split()[-1]}?"
+        turns.append((hello, f"{back} {more}"))
+    kind = r.random()
+    if kind < 0.6:
+        about = r.choice(some)
+        turns.append(asked_about(r, notes, about, things[about]))
+    elif kind < 0.75:  # nobody told it (more of these make it say so about things it was told, too)
+        about = r.choice([x for x in TOLD if x not in some])
+        if "pet" in notes and r.random() < 0.3:  # another animal than the one in the notes
+            about, things["pet"] = "pet", r.choice([x for x in PETS if x != things["pet"]])
+        turns.append(asked_about(r, notes, about, things[about]))
+    elif kind < 0.85:
+        turns.append((r.choice(["What do you know about me?", "What do you remember about me?", "Tell me what you know about me.", "Do you remember me?"]), " ".join(notes[x][0] for x in some)))
+    if kind >= 0.85 or r.random() < 0.35:
+        more = r.choices(MAKERS, WEIGHTS)[0](r)
+        turns = turns + more if r.random() < 0.5 else more + turns
+    said = [s for x in some for s in re.findall(r"[^.]+\.", notes[x][0])]
+    if len(said) > 5:  # as many as memory.py shows at most
+        return with_notes(r)
+    return " ".join(x.strip() for x in said), [(typed(r, q), x) for q, x in turns]
+
+
 @lru_cache(maxsize=1)
 def conversations() -> list[list[dict]]:
     """Always the same conversations, as {"role", "content"} messages."""
+    def messages(turns: list[Turn]) -> list[dict]:
+        return [m for q, x in turns for m in ({"role": "user", "content": q}, {"role": "assistant", "content": x})]
+
     r = random.Random(20)
-    return [[m for q, x in conversation(r) for m in ({"role": "user", "content": q}, {"role": "assistant", "content": x})] for _ in range(CONVERSATIONS)]
+    out = [messages(conversation(r)) for _ in range(CONVERSATIONS)]
+    for _ in range(WITH_NOTES):
+        notes, turns = with_notes(r)
+        out.append([{"role": "notes", "content": notes}, *messages(turns)])
+    r.shuffle(out)  # the last ones are held back from training: some of each kind
+    return out

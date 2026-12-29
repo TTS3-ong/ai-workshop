@@ -18,7 +18,9 @@ const learn = (
     <p>
       This is how large models are taught to reason: on problems whose answers a computer can check, like sums, maths or code that has to
       pass its tests. It only helps a model that already gets some answers right, because a model that is never right gets no reward to
-      learn from. So it starts from a model you trained on one of the arithmetic datasets.
+      learn from. So it starts from a model you trained on one of the arithmetic datasets,
+      also after chat fine-tuning. Fine-tuning mixes in a few sums, or the model would forget them. A model fine-tuned before version
+      0.5.3 did forget them: fine-tune it again from the model you trained in step 4.
     </p>
     <p>
       With <strong>worked steps</strong>, the model writes the column additions before the answer, the way you would on paper. That is
@@ -36,7 +38,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
   const [draft] = useDraft();
   const answer = useEngine<Row[]>('/runs', '');
   const models = answer.error !== null ? [] : answer.data && practiceModels(answer.data);
-  /** The model picked here; until then the one shown in Training, or the newest. */
+  /** The model picked here; until then the one shown in Chat fine-tuning or Training, or the newest. */
   const [picked, setPicked] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null); // null: follow the model's name
   const [steps, setSteps] = useState('200');
@@ -54,7 +56,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
         </p>
       </div>
     );
-  const parent = models.find((x) => x.id === picked) ?? models.find((x) => x.id === draft.activeRunId) ?? models[0];
+  const parent = [picked, draft.finetuneRunId, draft.activeRunId].map((id) => models.find((x) => x.id === id)).find(Boolean) ?? models[0];
   const nameText = name ?? `${parent.name} (practised)`;
   const maxSteps = Number(steps);
   const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;

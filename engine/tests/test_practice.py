@@ -95,3 +95,32 @@ def test_which_sums_a_model_practises():
     assert _worked_steps(["shakespeare", "arithmetic"]) is False
     assert _worked_steps(["arithmetic", "arithmetic-steps"]) is True
     assert _worked_steps(["shakespeare", "alice"]) is None and _worked_steps("shakespeare") is None and _worked_steps(None) is None
+
+
+def chat_tuned(client, rid, dataset="chat-basics"):
+    body = {"name": "Chatty", "dataset": dataset, "train": {"max_steps": 5, "batch_size": 4, **FAST}}
+    run = client.post(f"/runs/{rid}/finetune", json=body).json()
+    assert client.post(f"/runs/{run['id']}/start").status_code == 200
+    wait_status(client, run["id"], "finished", timeout=120)
+    return run
+
+
+def test_a_chat_model_that_knows_sums_can_practise(client):
+    chat = chat_tuned(client, arithmetic_model(client, source=["shakespeare", "arithmetic-steps"]))
+    assert chat["settings"]["keeps_sums"] is True
+    r = practise(client, chat["id"])
+    assert r.status_code == 200, r.text
+    run = r.json()
+    assert run["parent_name"] == "Chatty"
+    assert client.post(f"/runs/{run['id']}/start").status_code == 200
+    wait_status(client, run["id"], "finished", timeout=120)
+    assert client.get(f"/runs/{run['id']}").json()["metrics"]
+
+
+def test_who_knows_sums():
+    from aiw_engine.api import _knows_sums
+
+    sums = {"source": ["shakespeare", "arithmetic"]}
+    assert _knows_sums(sums) and _knows_sums({**sums, "kind": "practice"}) and _knows_sums({**sums, "kind": "chat", "keeps_sums": True})
+    assert not _knows_sums({**sums, "kind": "chat"})  # fine-tuned before the sums were kept: it has forgotten them
+    assert not _knows_sums({"source": "shakespeare"}) and not _knows_sums({"kind": "open"})

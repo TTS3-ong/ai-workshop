@@ -78,3 +78,37 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
   await expect(convs.nth(1).locator('li')).toHaveCount(0);
   await close();
 });
+
+test('a bot remembers facts about the user in a new conversation, until told to forget them', async () => {
+  const { workshop: w, close } = await openWorkshop();
+  const { base } = await twoBots(w);
+  await w.evaluate(async (parent) => {
+    const aiw = (window as unknown as { aiw: Aiw }).aiw;
+    const run = await aiw.engineRequest('POST', `/runs/${parent}/finetune`, {
+      name: 'Remembering Tiny', dataset: 'everyday-chat', train: { max_steps: 10, batch_size: 8, eval_every: 10, sample_every: 10, checkpoint_every: 10 },
+    });
+    await aiw.engineRequest('POST', `/runs/${run.data.id}/start`);
+    while ((await aiw.engineRequest('GET', `/runs/${run.data.id}`)).data.status !== 'finished') await new Promise((r) => setTimeout(r, 300));
+  }, base);
+  const nav = w.getByRole('navigation', { name: 'Steps' });
+  await nav.getByRole('button', { name: /^Projects/ }).click();
+  await nav.getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
+  const bot = w.getByLabel('Bot', { exact: true });
+  await expect(bot.locator('option:checked')).toHaveText('Remembering Tiny — chat fine-tuned');
+  const memory = w.getByRole('region', { name: 'Memory' });
+  await expect(memory).toContainText('Nothing yet');
+
+  await w.getByLabel('Message').fill('Hi! My name is Tom and I like pizza.');
+  await w.getByLabel('Message').press('Enter');
+  await expect(memory.getByRole('listitem')).toHaveText([/Your name is Tom\./, /You like pizza\./], { timeout: 60_000 });
+  await w.getByRole('button', { name: 'New conversation' }).click();
+  await expect(memory.getByRole('listitem')).toHaveCount(2);
+
+  await memory.getByRole('button', { name: 'Forget: You like pizza.' }).click();
+  await expect(memory.getByRole('listitem')).toHaveText([/Your name is Tom\./]);
+
+  // The other bots know nothing about it.
+  await bot.selectOption({ label: 'Chatty Tiny — chat fine-tuned' });
+  await expect(memory).toContainText('This bot has no memory');
+  await close();
+});

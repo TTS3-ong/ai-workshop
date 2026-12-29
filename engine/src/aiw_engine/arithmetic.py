@@ -49,6 +49,11 @@ def dataset_text(steps: bool) -> str:
     return "".join(_line(*_pair(rng), steps) + "\n" for _ in range(LINES))
 
 
+def problem_lines(rng: random.Random, steps: bool, n: int) -> str:
+    """n new lines like the dataset's."""
+    return "".join(_line(*_pair(rng), steps) + "\n" for _ in range(n))
+
+
 def problem(rng: random.Random, steps: bool) -> tuple[str, int]:
     """A prompt in the dataset's format (starting on a new line) and its correct answer."""
     a, b = _pair(rng)
