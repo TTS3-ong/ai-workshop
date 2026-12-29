@@ -13,7 +13,7 @@ import re
 from functools import lru_cache
 
 CONVERSATIONS = 24_000
-WITH_NOTES = 8_000  # more conversations, which start with notes about the user (see memory.py)
+WITH_NOTES = 6_000  # more conversations, which start with notes about the user (see memory.py)
 ROOM = 440  # letters in one conversation, so it fits in the context of a Medium model that reads letters
 
 Turn = tuple[str, str]  # what the user says, what the assistant answers
@@ -719,17 +719,17 @@ def with_notes(r: random.Random) -> tuple[str, list[Turn]]:
             more = f"How is your {things['pet']} {notes['pet'][0][:-1].split()[-1]}?"
         turns.append((hello, f"{back} {more}"))
     kind = r.random()
-    if kind < 0.5:
+    if kind < 0.6:
         about = r.choice(some)
         turns.append(asked_about(r, notes, about, things[about]))
-    elif kind < 0.78:  # nobody told it: without many of these it makes something up
+    elif kind < 0.75:  # nobody told it (more of these make it say so about things it was told, too)
         about = r.choice([x for x in TOLD if x not in some])
         if "pet" in notes and r.random() < 0.3:  # another animal than the one in the notes
             about, things["pet"] = "pet", r.choice([x for x in PETS if x != things["pet"]])
         turns.append(asked_about(r, notes, about, things[about]))
-    elif kind < 0.86:
+    elif kind < 0.85:
         turns.append((r.choice(["What do you know about me?", "What do you remember about me?", "Tell me what you know about me.", "Do you remember me?"]), " ".join(notes[x][0] for x in some)))
-    if kind >= 0.86 or r.random() < 0.35:
+    if kind >= 0.85 or r.random() < 0.35:
         more = r.choices(MAKERS, WEIGHTS)[0](r)
         turns = turns + more if r.random() < 0.5 else more + turns
     said = [s for x in some for s in re.findall(r"[^.]+\.", notes[x][0])]
