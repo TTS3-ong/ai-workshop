@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, shell, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { version as APP_VERSION } from '../../package.json';
 import { DOWNLOADABLE } from '../shared/catalog';
-import { APP_NAME } from '../shared/types';
+import { APP_NAME, type LauncherState } from '../shared/types';
 import { windowIcon } from './app-icon';
 import { hideOnClose, trayIconPath, trayMenu } from './background';
 import { withAiwExtension } from './share-path';
@@ -11,6 +12,7 @@ import { EngineProcess } from './engine';
 import { Installer } from './installer';
 import { createHandlers, type Handlers } from './ipc';
 import { repoRootFromMain } from './paths';
+import { createPhoneAccess, qrImage, type PhoneAccess } from './phone-access';
 import { realRunner } from './runner';
 import { createUpdates, type UpdaterLike } from './updater';
 
@@ -48,12 +50,14 @@ interface TestHooks {
   shutdown: () => Promise<void>;
   /** A fake electron-updater; development builds have no updates without it. */
   updater: UpdaterLike | null;
+  /** What the newest QR code for a phone says. */
+  phoneCode: string | null;
   /** Does what clicking the tray icon does. */
   trayOpen: () => void;
 }
 const testHooks: TestHooks | null =
   process.env.AIW_E2E === '1' && !app.isPackaged
-    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {}, updater: null, trayOpen: () => {} }
+    ? { nextChosenFolder: null, nextChosenPath: null, datasetUrls: {}, openModelBaseUrl: null, enginePid: () => undefined, shutdown: async () => {}, updater: null, phoneCode: null, trayOpen: () => {} }
     : null;
 if (testHooks) (globalThis as unknown as { __aiwTest: TestHooks }).__aiwTest = testHooks;
 
@@ -106,7 +110,7 @@ function broadcast(channel: string, payload: unknown) {
 
 type Updates = ReturnType<typeof createUpdates>;
 
-function registerIpc(h: Handlers, u: Updates) {
+function registerIpc(h: Handlers, u: Updates, phones: PhoneAccess) {
   const simple = [
     'getLauncherState', 'recheckHardware', 'installEngine', 'restartEngine', 'getSettings', 'saveSettings',
     'chooseDataDir', 'engineRequest', 'downloadDataset', 'cancelDownload', 'chooseTextSource',
@@ -129,6 +133,14 @@ function registerIpc(h: Handlers, u: Updates) {
   ipcMain.handle('aiw:installUpdate', () => u.install());
   ipcMain.handle('aiw:openDownloadPage', () => u.openDownloadPage());
   ipcMain.handle('aiw:quitApp', () => app.quit());
+  ipcMain.handle('aiw:getPhoneAccess', () => phones.state());
+  ipcMain.handle('aiw:setPhoneAccess', (_e, on: boolean) => phones.setEnabled(on === true));
+  ipcMain.handle('aiw:newPhoneCode', async () => {
+    const code = await phones.newCode();
+    if (testHooks) testHooks.phoneCode = code;
+    return code && qrImage(code);
+  });
+  ipcMain.handle('aiw:unpairPhone', (_e, id: string) => phones.unpair(id));
 }
 
 app.on('second-instance', showApp);
@@ -138,7 +150,17 @@ app.whenReady().then(async () => {
   if (!isPrimary) return;
   nativeTheme.themeSource = 'dark'; // a dark title bar and dark dialogs, like the app itself
   const userDataDir = app.getPath('userData');
-  const h = createHandlers({
+  const phones = createPhoneAccess({
+    file: join(userDataDir, 'phone.json'),
+    port: testHooks ? 0 : undefined, // tests take any free port
+    computerName: hostname(),
+    request: (method, path) => h.engineRequest(method, path),
+    subscribe: (runId, send) => h.subscribe(runId, send),
+    unsubscribe: (id) => h.unsubscribe(id),
+    changed: (change) => broadcast('runs-changed', change),
+    broadcast: (s) => broadcast('phone-access', s),
+  });
+  const h: Handlers = createHandlers({
     settingsFile: join(userDataDir, 'settings.json'),
     userDataDir,
     pathOptions: {
@@ -166,7 +188,10 @@ app.whenReady().then(async () => {
       const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
-    broadcast,
+    broadcast: (channel, payload) => {
+      broadcast(channel, payload);
+      if (channel === 'launcher-state' && (payload as LauncherState).engine.status !== 'ready') phones.engineDown();
+    },
     fetch: net.fetch as unknown as typeof fetch, // respects the system's proxy settings
     catalog: () => DOWNLOADABLE.map((d) => ({ ...d, url: testHooks?.datasetUrls[d.key] ?? d.url })),
     chooseTextSource: async (kind) => {
@@ -215,7 +240,7 @@ app.whenReady().then(async () => {
     },
     openExternal: (url) => shell.openExternal(url),
   });
-  registerIpc(h, updates);
+  registerIpc(h, updates, phones);
   if (testHooks) {
     testHooks.enginePid = () => h.enginePid();
     testHooks.shutdown = () => h.shutdown();
@@ -224,6 +249,7 @@ app.whenReady().then(async () => {
   createTray();
   if (testHooks) testHooks.trayOpen = showApp;
   void h.startEngineIfInstalled();
+  void phones.start();
   // The only automatic network call: it shows a banner when a new version is out, nothing more.
   if (app.isPackaged) void updates.check(false);
 });

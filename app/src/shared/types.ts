@@ -125,6 +125,20 @@ export type UpdateState =
   | { status: 'ready'; current: string; version: string }
   | { status: 'error'; current: string; message: string; during: 'check' | 'download' };
 
+/** What Settings shows about phone access. */
+export interface PhoneAccessState {
+  enabled: boolean;
+  /** Why phones can't connect although it is on, or null. */
+  error: string | null;
+  phones: { id: string; name: string }[];
+}
+
+/** The phone app started, paused, ended or deleted a run. */
+export interface PhoneChange {
+  runId: string;
+  action: 'start' | 'stop' | 'finish' | 'delete';
+}
+
 export interface AiwApi {
   version: string;
   getLauncherState(): Promise<LauncherState>;
@@ -165,6 +179,13 @@ export interface AiwApi {
   installUpdate(): Promise<void>;
   openDownloadPage(): Promise<void>;
   onUpdateState(cb: (s: UpdateState) => void): () => void;
+  getPhoneAccess(): Promise<PhoneAccessState>;
+  setPhoneAccess(on: boolean): Promise<PhoneAccessState>;
+  /** A new QR code to pair one phone with, as an image URL; null while phones can't connect. */
+  newPhoneCode(): Promise<string | null>;
+  unpairPhone(id: string): Promise<PhoneAccessState>;
+  onPhoneAccess(cb: (s: PhoneAccessState) => void): () => void;
+  onRunsChanged(cb: (change: PhoneChange) => void): () => void;
 }
 
 export type SharePathKind = 'save-aiw' | 'open-aiw' | 'hf-folder';

@@ -27,6 +27,8 @@ npm run build && AIW_E2E_INSTALL=1 npm run e2e -- install      # real first-run 
 
 The end-to-end tests use the engine environment at `../engine/.venv` (create it with `uv sync` in `../engine`). On Linux without a display, prefix the e2e commands with `xvfb-run -a`.
 
+`phone.spec.ts` runs the phone app's page (see `../android`) in Chrome. To use another Chromium, set `CHROMIUM_PATH`.
+
 ## Environment variables
 
 | Variable | Effect |

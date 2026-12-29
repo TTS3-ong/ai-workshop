@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Settings } from '../../shared/types';
+import { PhoneAccess } from './PhoneAccess';
 
 export function SettingsPanel({ cpuCores, onClose }: { cpuCores: number; onClose: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -80,6 +81,8 @@ export function SettingsPanel({ cpuCores, onClose }: { cpuCores: number; onClose
           </select>
           {fieldError('cpuThreads')}
         </div>
+
+        <PhoneAccess />
 
         <div className="actions">
           <button onClick={onClose}>Cancel</button>

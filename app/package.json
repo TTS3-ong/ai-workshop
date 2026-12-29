@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "build:phone": "vite build --config vite.phone.config.ts",
     "test": "vitest run",
     "e2e": "playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
@@ -20,12 +21,15 @@
     "@fontsource-variable/spline-sans": "^6.0.1",
     "@fontsource-variable/spline-sans-mono": "^6.0.1",
     "electron-updater": "6.8.11",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "selfsigned": "^5.5.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

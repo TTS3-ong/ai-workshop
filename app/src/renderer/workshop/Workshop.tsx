@@ -134,6 +134,15 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
   const stage = touring ? tourStage(draft, current) : null;
   const goTo = useCallback((step: StepKey) => setCurrent(step), []);
   const runsChanged = useCallback(() => void reload('/runs'), []);
+  // The phone app changed a run: show it here too, and let go of a run that is gone.
+  useEffect(() => {
+    return window.aiw.onRunsChanged(({ runId, action }) => {
+      runsChanged();
+      if (action !== 'delete') return;
+      const kept = (id: string | null) => (id === runId ? null : id);
+      setDraft((d) => ({ ...d, activeRunId: kept(d.activeRunId), finetuneRunId: kept(d.finetuneRunId), practiceRunId: kept(d.practiceRunId) }));
+    });
+  }, [runsChanged]);
   const draftValue = useMemo<[Draft, typeof setDraft]>(() => [draft, setDraft], [draft]);
   // The step is only drawn again when it changes, not when the sidebar, a panel or the engine's state does.
   const step = useMemo(() => stepView(current), [current]);

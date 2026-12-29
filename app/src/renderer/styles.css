@@ -484,6 +484,11 @@ details.advanced > :not(summary) { margin-top: 12px; }
 .sheet .field { flex-direction: column; align-items: stretch; gap: 7px; }
 .sheet .field > :first-child { flex: none; font-weight: 500; }
 .sheet .field :is(input[type='range'], input[type='text']) { width: 100%; flex: none; }
+.phone-code { display: flex; gap: 16px; align-items: center; }
+.phone-code img { flex: none; border-radius: 3px; background: var(--paper); }
+.phones { list-style: none; margin: 0; padding: 0; }
+.phones li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.phones li span { min-width: 0; overflow-wrap: anywhere; }
 .path-row { display: flex; gap: 10px; align-items: center; }
 .path-row code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .computer-sheet, .upgrade-sheet { width: 580px; }

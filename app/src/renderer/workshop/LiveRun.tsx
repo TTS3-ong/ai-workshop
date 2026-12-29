@@ -47,8 +47,8 @@ export function errorOf(r: { data: unknown }, fallback: string): string {
   return (r.data as { error?: string } | null)?.error ?? fallback;
 }
 
-/** Counts the times the engine has come back after being down, so a live view can reload. */
-function useEngineReturns(onDown: () => void): number {
+/** Counts the times the engine came back after being down, or the run was ended on another device, so a live view can reload. */
+function useReloads(runId: string, onDown: () => void): number {
   const [returns, setReturns] = useState(0);
   const wasDown = useRef(false);
   const down = useRef(onDown);
@@ -64,6 +64,11 @@ function useEngineReturns(onDown: () => void): number {
       }
     });
   }, []);
+  useEffect(() => {
+    return window.aiw.onRunsChanged((c) => {
+      if (c.runId === runId && c.action === 'finish') setReturns((n) => n + 1);
+    });
+  }, [runId]);
   return returns;
 }
 
@@ -129,7 +134,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
   const [previous, setPrevious] = useState<Detail | null>(null);
   const runsChanged = useRunsChanged();
   // While the engine is down no answer to Pause or End will come: release the buttons.
-  const engineReturns = useEngineReturns(() => {
+  const reloads = useReloads(runId, () => {
     endAfterStop.current = false;
     setPending(null);
   });
@@ -174,6 +179,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
         s = reduceLive(s, e);
       }
       loaded = true;
+      setLoadError(null);
       setDetail(r.data);
       setLive(s);
     });
@@ -181,7 +187,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
       window.clearTimeout(timer);
       off();
     };
-  }, [runId, runsChanged, engineReturns]);
+  }, [runId, runsChanged, reloads]);
 
   // An upgrade shows the validation loss of the version it grew out of, for comparison.
   const grownFrom = detail?.grown_from ?? null;

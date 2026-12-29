@@ -10,3 +10,9 @@ app/playwright-report/
 app/tests/e2e/__screens__/
 app/vendor/
 app/dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+android/local.properties
+android/*.jks

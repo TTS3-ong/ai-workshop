@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { AiwApi, DatasetEvent, InstallEvent, LauncherState, UpdateState } from '../shared/types';
+import type { AiwApi, DatasetEvent, InstallEvent, LauncherState, PhoneAccessState, PhoneChange, UpdateState } from '../shared/types';
 
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke(`aiw:${name}`, ...args);
 
@@ -54,6 +54,12 @@ const api: AiwApi = {
   installUpdate: () => invoke('installUpdate'),
   openDownloadPage: () => invoke('openDownloadPage'),
   onUpdateState: (cb) => listen<UpdateState>('aiw:update-state', cb),
+  getPhoneAccess: () => invoke('getPhoneAccess'),
+  setPhoneAccess: (on) => invoke('setPhoneAccess', on),
+  newPhoneCode: () => invoke('newPhoneCode'),
+  unpairPhone: (id) => invoke('unpairPhone', id),
+  onPhoneAccess: (cb) => listen<PhoneAccessState>('aiw:phone-access', cb),
+  onRunsChanged: (cb) => listen<PhoneChange>('aiw:runs-changed', cb),
 };
 
 contextBridge.exposeInMainWorld('aiw', api);
