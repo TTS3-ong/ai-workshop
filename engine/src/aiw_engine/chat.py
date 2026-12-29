@@ -5,6 +5,10 @@ Every conversation is written out as plain text in one fixed format:
     User: How are you?
     Assistant: I am a program, so I don't have days.<blank line>
 
+A bot with a memory gets its notes about the user in front of the first turn (see memory.py):
+
+    Notes: Your name is Tom. You like pizza.
+
 Fine-tuning trains only on the assistant's words. Every other position gets the
 label -100, which the loss ignores, so the model learns to answer, not to ask.
 """
@@ -19,12 +23,13 @@ from pathlib import Path
 
 import torch
 
-from . import everyday
+from . import everyday, memory
 from .arithmetic import problem_lines
 from .data import ASSETS, CleanOptions, DataError, _read_txt, clean_text
 from .model import stream_tokens
 from .tokenizers import UNKNOWN, Tokenizer
 
+NOTES = "Notes: "
 USER = "User: "
 ASSISTANT = "Assistant: "
 END = "\n\n"
@@ -37,7 +42,7 @@ CHAT_DATASET_NAMES = {EVERYDAY: "Everyday chat and instructions (built in)", "ch
 # Names for files the app downloads into <data_dir>/chat
 CHAT_FILE_NAMES = {"dolly.jsonl": "Dolly 15k (instructions and answers)"}
 
-Message = dict  # {"role": "user" | "assistant", "content": str}
+Message = dict  # {"role": "user" | "assistant", "content": str}; "notes" first, for a bot with a memory
 
 _BLANK_RUNS = re.compile(r"\n\s*\n")
 
@@ -52,8 +57,8 @@ def render(conversation: list[Message]) -> list[tuple[str, bool]]:
     """The conversation as (text, trained) segments, in the chat format."""
     out: list[tuple[str, bool]] = []
     for m in conversation:
-        if m["role"] == "user":
-            out.append((USER + m["content"] + "\n", False))
+        if m["role"] in ("user", "notes"):
+            out.append(((USER if m["role"] == "user" else NOTES) + m["content"] + "\n", False))
         else:
             out.append((ASSISTANT, False))
             out.append((m["content"] + END, True))
@@ -165,8 +170,8 @@ def sample_prompts(conversations: list[list[Message]], tok: Tokenizer, seed: int
     Questions with characters its tokenizer can't write are left out: they would have gaps.
     """
     held = conversations[len(conversations) - held_back(len(conversations)):] or conversations
-    questions = [c[0]["content"] for c in held if c[0]["role"] == "user"]
-    short = (clean_for_chat(chat_prompt([], q), clean) for q in questions if len(q) <= 80 and "\n" not in q)
+    firsts = [(c[:-1], c[-1]["content"]) for c in (c[: 2 if c[0]["role"] == "notes" else 1] for c in held) if c[-1]["role"] == "user"]
+    short = (clean_for_chat(chat_prompt(notes, q), clean) for notes, q in firsts if len(q) <= 80 and "\n" not in q)
     prompts = [p for p in dict.fromkeys(short) if drop_unknown(p, tok)[1] == 0]
     random.Random(seed).shuffle(prompts)
     return prompts or [clean_for_chat(chat_prompt([], "Hello! Who are you?"), clean)]
@@ -265,6 +270,22 @@ def chat_prompt(history: list[Message], message: str) -> str:
 def room_for_prompt(block_size: int, max_new_tokens: int) -> int:
     """How many tokens of the conversation fit next to the reply: at least half of the context."""
     return max(block_size - max_new_tokens, block_size // 2)
+
+
+def notes_for(notes: list[memory.Note], message: str, tok: Tokenizer, room: int, clean: dict | None = None) -> list[Message]:
+    """The notes to show with `message`, as the start of the prompt: at most half of the room, in the order they were saved."""
+    room = min(room // 2, room - len(tok.encode(chat_prompt([], message))))
+    kept: list[memory.Note] = []
+
+    def written(some: list[memory.Note]) -> list[Message]:
+        return [{"role": "notes", "content": " ".join(n["text"] for n in some)}] if some else []
+
+    for n in memory.ranked(notes, message):
+        more = [x for x in notes if x in kept or x is n]
+        text = clean_for_chat("".join(t for t, _ in render(written(more))), clean)
+        if drop_unknown(text, tok)[1] == 0 and len(tok.encode(text)) <= room:  # a note with gaps would be a wrong note
+            kept = more
+    return written(kept)
 
 
 def recent(history: list[Message], message: str, tok: Tokenizer, room: int) -> list[Message]:

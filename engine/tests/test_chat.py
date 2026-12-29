@@ -171,10 +171,12 @@ def test_everyday_conversations_are_always_the_same_and_well_formed(tmp_path):
 
     convs = load_conversations("everyday-chat", tmp_path)
     everyday.conversations.cache_clear()
-    assert everyday.conversations() == convs and len(convs) == everyday.CONVERSATIONS
+    assert everyday.conversations() == convs and len(convs) == everyday.CONVERSATIONS + everyday.WITH_NOTES
+    assert sum(c[0]["role"] == "notes" for c in convs) == everyday.WITH_NOTES
     assert len({json.dumps(c) for c in convs}) > 0.8 * len(convs)
     for c in convs:
-        assert [m["role"] for m in c] == ["user", "assistant"] * (len(c) // 2)
+        talk = c[1:] if c[0]["role"] == "notes" else c
+        assert [m["role"] for m in talk] == ["user", "assistant"] * (len(talk) // 2) != []
         for m in c:
             assert m["content"] == normalize(m["content"]) != "" and m["content"].isascii() and "{" not in m["content"]
     # Nearly all fit in the context of a Medium model that reads letters.
@@ -237,7 +239,8 @@ def test_the_model_is_asked_other_questions_from_the_held_back_conversations(tmp
         assert len(prompts) >= 10 and len(set(prompts)) == len(prompts)
         assert not any("  " in p for p in prompts)  # no gaps where a number was
         assert prompts == sample_prompts(convs, tok, seed=1)  # a resumed run goes on with the same list
-        assert all(p.startswith("User: ") and p.endswith("\nAssistant: ") and p.count("\n") == 1 for p in prompts)
+        assert all(p.startswith(("User: ", "Notes: ")) and p.endswith("\nAssistant: ") for p in prompts)
+        assert all(p.count("\n") == (2 if p.startswith("Notes") else 1) for p in prompts)
     assert asked["everyday-chat"][:10] != asked["chat-basics"][:10]
     basics = load_conversations("chat-basics", tmp_path)
     held = {c[0]["content"] for c in basics[-15:]}

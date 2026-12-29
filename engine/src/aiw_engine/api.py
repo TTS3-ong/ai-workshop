@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__
+from . import __version__, memory
 from .arithmetic import ARITHMETIC_DATASETS
 from .benchmark import estimate_duration, suggested_steps
 from .chat import (
@@ -32,6 +32,7 @@ from .chat import (
     drop_unknown,
     list_chat_datasets,
     load_conversations,
+    notes_for,
     readable,
     recent,
     render,
@@ -203,6 +204,10 @@ class ChatPreviewBody(BaseModel):
 class MessageBody(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=10_000)
+
+
+class ForgetBody(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
 
 
 class ChatBody(BaseModel):
@@ -950,6 +955,7 @@ def create_app(
                 "kind": "open",
                 "open_model": key,
                 "dataset": body.dataset,
+                "memory": body.dataset == EVERYDAY,
                 "train": tc.to_dict(),
                 "fit": fit.to_dict(),
                 "tokenizer": {"kind": "bpe", "vocab_size": tok.vocab_size},
@@ -1081,6 +1087,7 @@ def create_app(
                 "dataset": body.dataset,
                 "source": ps.get("source"),
                 "keeps_sums": _knows_sums(ps),
+                "memory": body.dataset == EVERYDAY,  # its conversations teach how to use notes
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),
                 "model": ps["model"],
@@ -1116,6 +1123,7 @@ def create_app(
                 "kind": "practice",
                 "parent": parent.id,
                 "source": ps["source"],
+                "memory": bool(ps.get("memory")),
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),
                 "model": ps["model"],
@@ -1127,6 +1135,24 @@ def create_app(
         shutil.copyfile(parent.dir / "tokenizer.json", run.dir / "tokenizer.json")
         return listed(run)
 
+    memory_lock = threading.Lock()  # two chats with the same bot side by side change the same notes
+
+    def remembered(run: Run) -> dict:
+        has = bool(run.settings.get("memory"))
+        return {"available": has, "notes": [n["text"] for n in run.memory()] if has else []}
+
+    @app.get("/runs/{run_id}/memory")
+    def show_memory(run_id: str):
+        """What a bot remembers about the user. Only bots trained on conversations with notes can use them."""
+        return remembered(get_run(run_id))
+
+    @app.post("/runs/{run_id}/memory/forget")
+    def forget(run_id: str, body: ForgetBody):
+        run = get_run(run_id)
+        with memory_lock:
+            run.save_memory([n for n in run.memory() if n["text"] != body.text])
+        return remembered(run)
+
     @app.post("/runs/{run_id}/chat")
     def chat(run_id: str, body: ChatBody):
         run = get_run(run_id)
@@ -1135,16 +1161,25 @@ def create_app(
             raise ApiError(400, "The last message must be from the user.")
         device = "cpu" if manager.busy() else hw().device
         history = [m.model_dump() for m in body.messages[:-1]]
+        message = body.messages[-1].content
+        clean = run.settings.get("clean")
+        new = memory.learn(message, history[-1]["content"] if history else "") if run.settings.get("memory") else []
         try:
             model, tok = load_for_generation(run, device)
-            message = body.messages[-1].content
-            history = recent(history, message, tok, room_for_prompt(model.block_size, body.max_new_tokens))
-            prompt = clean_for_chat(chat_prompt(history, message), run.settings.get("clean"))
+            room = room_for_prompt(model.block_size, body.max_new_tokens)
+            # What the message itself says is not a note yet, but what it corrects is no longer one.
+            known = [n for n in memory.updated(run.memory(), new) if n not in new] if run.settings.get("memory") else []
+            notes = notes_for(known, message, tok, room, clean)
+            history = recent(history, message, tok, room - len(tok.encode("".join(t for t, _ in render(notes)))))
+            prompt = clean_for_chat(chat_prompt(notes + history, message), clean)
             reply = write_reply(model, tok, prompt,
                                 body.max_new_tokens, body.temperature, body.top_k, device)
         except Exception as exc:
             generation_failed(exc)
             raise
+        if new:
+            with memory_lock:
+                run.save_memory(memory.updated(run.memory(), new))
         return {"reply": reply}
 
     @app.post("/runs/{run_id}/generate")

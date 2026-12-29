@@ -6,6 +6,7 @@ Layout on disk, one folder per run:
     <root>/<id>/samples.jsonl   text the model wrote during training
     <root>/<id>/checkpoint.pt   model + optimizer state to resume from
     <root>/<id>/tokenizer.json
+    <root>/<id>/memory.json     what a bot with a memory knows about the user
 """
 
 from __future__ import annotations
@@ -123,6 +124,14 @@ class Run:
             kept = [r for r in self._read(file) if r.get("step", 0) <= step]
             text = "".join(json.dumps(r) + "\n" for r in kept)
             _write_atomic(self.dir / file, lambda p, text=text: p.write_text(text, encoding="utf-8"))
+
+    # --- memory -------------------------------------------------------------
+    def memory(self) -> list[dict]:
+        path = self.dir / "memory.json"
+        return json.loads(_retried(lambda: path.read_text(encoding="utf-8"))) if path.exists() else []
+
+    def save_memory(self, notes: list[dict]) -> None:
+        _write_atomic(self.dir / "memory.json", lambda p: p.write_text(json.dumps(notes, indent=2), encoding="utf-8"))
 
     # --- checkpoints ------------------------------------------------------
     @property

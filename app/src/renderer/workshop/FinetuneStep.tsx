@@ -46,7 +46,8 @@ const learn = (
     <p>
       A small model can only talk about what it has read. The <strong>everyday conversations</strong> use simple words and small tasks: chat a
       little, tell a story, make a list, spell a word. Questions about the wide world, like those in Dolly, need a much bigger model:
-      a small one answers them with words that don't make sense.
+      a small one answers them with words that don't make sense. Some of the everyday conversations start with notes about the user. From
+      them the model learns to use the <strong>memory</strong> it gets in the Chat step.
     </p>
     <p>
       An <strong>open model</strong> was pretrained by others on billions of words, far more than a home computer could read. Fine-tuning

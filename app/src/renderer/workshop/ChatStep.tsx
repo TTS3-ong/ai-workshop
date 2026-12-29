@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useEngine } from '../engine-cache';
+import { reload, useEngine } from '../engine-cache';
 import { useDraft } from './context';
 import type { RunRow } from './FinetuneStep';
 import { errorOf } from './LiveRun';
+import { Memory, memoryPath } from './Memory';
 import { StepFrame } from './StepFrame';
 
 type Message = { role: 'user' | 'assistant'; content: string };
@@ -18,8 +19,14 @@ const learn = (
       a blank line, which ends its turn, or reaches the reply length.
     </p>
     <p>
-      The model has no memory of its own. It only sees what fits in its <strong>context</strong>, the number of tokens it can read at once.
+      The model itself remembers nothing. It only sees what fits in its <strong>context</strong>, the number of tokens it can read at once.
       In a long chat the oldest turns are left out, so it forgets the start of the conversation.
+    </p>
+    <p>
+      The <strong>memory</strong> helps with that. When you tell a bot something about you, like "My name is Tom" or "Remember that I have a
+      test on Monday", the app saves it as a short note. Before each reply, the notes that fit your message best are written in front of the
+      conversation, up to five, and the bot learned in fine-tuning to use them. So it still knows them in a new conversation. Every bot has
+      notes of its own. They stay on this computer, and are left out when you share the model.
     </p>
     <p>
       Small models make things up. A reply can sound sure and still be wrong, and replies are shown exactly as the model wrote them.
@@ -141,6 +148,7 @@ export function ChatStep() {
         : { ...c, thinking: false, error: errorOf(r, 'The bot could not answer.') },
     );
     if (r.status === 200) setDraft((d) => ({ ...d, chatted: true }));
+    void reload(memoryPath(runId)); // it may have learned something about the user
   }
 
   function send() {
@@ -203,6 +211,8 @@ export function ChatStep() {
               )}
               <p className="muted small">Small models make things up, and a model that was not fine-tuned does not answer in turns.</p>
             </section>
+            <Memory runId={first} title={compare ? `Memory of ${nameOf(first)}` : 'Memory'} />
+            {compare && second !== first && <Memory runId={second} title={`Memory of ${nameOf(second)}`} />}
             <details className="group advanced">
               <summary>Settings</summary>
               <label className="field">
