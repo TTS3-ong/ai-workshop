@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI Workshop</string>
+    <string name="scan_prompt">Scan the code on your computer: Settings, Phone access</string>
+    <!-- The cutting mat (app/src/renderer/styles.css, dash dash mat) -->
+    <color name="mat">#12332C</color>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/mat</item>
+        <item name="android:statusBarColor">@color/mat</item>
+        <item name="android:navigationBarColor">@color/mat</item>
+    </style>
+</resources>
