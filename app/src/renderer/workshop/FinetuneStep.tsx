@@ -8,17 +8,13 @@ import { CloseAppsWarning } from './CloseAppsWarning';
 import { useDraft } from './context';
 import { errorOf, LiveRun } from './LiveRun';
 import { FitLine } from './ModelStep';
+import { chosenModel, groupModels, type ModelRun } from './models';
 import { StepFrame } from './StepFrame';
 import { EVERYDAY, finetuneSteps, schedule } from './training';
 
 const MAX_STEPS = 10_000_000;
 
-export type RunRow = {
-  id: string;
-  name: string;
-  kind?: string;
-  status: string;
-  has_checkpoint: boolean;
+export type RunRow = ModelRun & {
   created_at: string;
   settings: { train: { batch_size: number }; dataset?: string | null };
   params?: number | null;
@@ -184,7 +180,9 @@ export function FinetuneForm(props: {
   start: ReactNode;
   title: string;
   target: PreviewTarget;
+  /** The name it starts with; `fixedName`: it is the user's own model, which keeps its name. */
   defaultName: string;
+  fixedName?: boolean;
   defaultLr: string;
   defaultBatch: number;
   /** The model's size, for the warning to close other programs; null when unknown. */
@@ -257,10 +255,12 @@ export function FinetuneForm(props: {
         <Conversations value={dataset} onChange={setDataset} />
         <section className="group form">
           <h3>{props.title}</h3>
-          <label className="field">
-            <span>Name</span>
-            <input type="text" className="wide" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
-          </label>
+          {!props.fixedName && (
+            <label className="field">
+              <span>Name</span>
+              <input type="text" className="wide" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+            </label>
+          )}
           <label className="field">
             <span>Fine-tuning steps</span>
             <input type="number" min={1} max={MAX_STEPS} value={stepsText} onChange={(e) => setSteps(e.target.value)} />
@@ -297,17 +297,16 @@ export function FinetuneForm(props: {
   );
 }
 
-/** Track 1: a model trained in step 4 (or an earlier fine-tune of one). */
-function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
-  const [draft] = useDraft();
+/** Track 1: the user's own model, with everything it has learned so far. */
+function OwnTrack({ onStarted }: { onStarted: (id: string, modelId: string) => void }) {
+  const [draft, setDraft] = useDraft();
   const answer = useEngine<RunRow[]>('/runs', '');
-  const runs = answer.error !== null ? [] : (answer.data?.filter((x) => x.has_checkpoint && x.kind !== 'open') ?? null);
-  /** The model picked here; until then the one shown in Training, or the newest. */
-  const [picked, setPicked] = useState<string | null>(null);
+  const models = answer.error !== null ? [] : answer.data && groupModels(answer.data).filter((m) => m.current.has_checkpoint && m.current.kind !== 'open');
 
-  if (runs === null) return <p className="muted">Loading your models…</p>;
-  if (runs.length === 0) return <p className="muted">Train a model in step 4 first, or choose an open model.</p>;
-  const parent = runs.find((x) => x.id === picked) ?? runs.find((x) => x.id === draft.activeRunId) ?? runs[0];
+  if (models === null) return <p className="muted">Loading your models…</p>;
+  const model = chosenModel(models, draft);
+  if (!model) return <p className="muted">Train a model in step 4 first, or choose an open model.</p>;
+  const parent = model.current;
 
   return (
     <FinetuneForm
@@ -316,8 +315,8 @@ function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
           <h3>Start from your model</h3>
           <label className="field">
             <span>Model</span>
-            <select className="wide" value={parent.id} onChange={(e) => setPicked(e.target.value)}>
-              {runs.map((x) => (
+            <select className="wide" value={model.id} onChange={(e) => setDraft((d) => ({ ...d, modelId: e.target.value }))}>
+              {models.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.name}
                 </option>
@@ -326,14 +325,15 @@ function OwnTrack({ onStarted }: { onStarted: (id: string) => void }) {
           </label>
         </section>
       }
-      title={`Fine-tune ${parent.name}`}
+      title={`Fine-tune ${model.name}`}
       target={{ run_id: parent.id }}
-      defaultName={`${parent.name} (chat)`}
+      defaultName={model.name}
+      fixedName
       defaultLr="1e-4"
       defaultBatch={Math.min(parent.settings.train.batch_size, 16)}
       params={parent.params ?? null}
       create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/runs/${parent.id}/finetune`, body)}
-      onStarted={onStarted}
+      onStarted={(id) => onStarted(id, model.id)}
     />
   );
 }
@@ -353,7 +353,7 @@ type OpenModel = {
 type ModelDownload = { received: number; total: number | null } | { error: string };
 
 /** Track 2: a small model others pretrained, downloaded once. */
-function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
+function OpenTrack({ onStarted }: { onStarted: (id: string, modelId: string) => void }) {
   const { data: models, error } = useEngine<OpenModel[]>('/open-models', 'The open models could not be listed.');
   const [dl, setDl] = useState<Record<string, ModelDownload>>({});
   const [chosen, setChosen] = useState<OpenModel | null>(null);
@@ -394,7 +394,7 @@ function OpenTrack({ onStarted }: { onStarted: (id: string) => void }) {
         defaultBatch={chosen.batch_size}
         params={chosen.params}
         create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/open-models/${chosen.key}/runs`, body)}
-        onStarted={onStarted}
+        onStarted={(id) => onStarted(id, id)}
       />
     );
   }
@@ -476,7 +476,8 @@ function TrackChoice({ value, onChange }: { value: Track; onChange: (t: Track) =
 export function FinetuneStep() {
   const [draft, setDraft] = useDraft();
   const [track, setTrack] = useState<Track>('own');
-  const started = (id: string) => setDraft((d) => ({ ...d, finetuneRunId: id }));
+  // Reward learning comes after this again.
+  const started = (id: string, modelId: string) => setDraft((d) => ({ ...d, modelId, finetuneRunId: id, practiceRunId: null, chatted: false }));
   return (
     <StepFrame title="Chat fine-tuning" learn={learn}>
       {draft.finetuneRunId ? (

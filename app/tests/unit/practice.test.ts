@@ -1,12 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { canPractise, practiceModels } from '../../src/renderer/workshop/practice';
+import { groupModels } from '../../src/renderer/workshop/models';
+import { canPractise, practiceModels, type PracticeRow } from '../../src/renderer/workshop/practice';
 
-const run = (id: string, kind: string, source: string | string[], has_checkpoint = true, keeps_sums = false) => ({
-  id,
-  name: id,
-  kind,
-  has_checkpoint,
-  settings: { source, keeps_sums },
+const run = (id: string, kind: string, source: string | string[], has_checkpoint = true, keeps_sums?: boolean): PracticeRow => ({
+  id, name: id, kind, has_checkpoint, status: 'finished', model_id: id, model_name: id, in_use: true, settings: { source, keeps_sums },
 });
 
 describe('practiceModels', () => {
@@ -20,8 +17,9 @@ describe('practiceModels', () => {
       run('f', 'pretrain', ['shakespeare', 'arithmetic']),
       run('g', 'pretrain', ['shakespeare', 'alice']),
       run('h', 'chat', ['shakespeare', 'arithmetic'], true, true),
+      run('i', 'practice', 'arithmetic', true, false), // a chat model without its sums that practised chat
     ];
-    expect(practiceModels(runs).map((r) => r.id)).toEqual(['a', 'b', 'f', 'h']);
+    expect(practiceModels(groupModels(runs)).map((r) => r.id)).toEqual(['a', 'b', 'f', 'h']);
   });
 
   test('a bot fine-tuned on the everyday conversations can practise chat, and sums if it still knows them', () => {

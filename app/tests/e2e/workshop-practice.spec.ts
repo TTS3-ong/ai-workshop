@@ -22,13 +22,13 @@ test('a model trained on sums with worked steps and another text practises with 
   await nav.getByRole('button', { name: /Reward learning/ }).click();
   await expect(w.getByRole('heading', { level: 2, name: 'Reward learning' })).toBeVisible();
   await expect(w.getByLabel('Model')).toHaveValue(/.+/, { timeout: 10_000 });
-  await expect(w.getByLabel('Name')).toHaveValue('Sums (practised)');
+  await expect(w.getByLabel('Name')).toHaveCount(0); // it stays the same model
   await expect(w.getByRole('radio', { name: 'Sums' })).toBeChecked();
   await expect(w.getByRole('radio', { name: 'Chat' })).toHaveCount(0); // it was not fine-tuned on conversations
   await w.getByLabel('Practice steps').fill('20');
   await w.getByRole('button', { name: 'Start reward learning' }).click();
 
-  await expect(w.getByRole('heading', { level: 3, name: 'Sums (practised)' })).toBeVisible();
+  await expect(w.getByRole('heading', { level: 3, name: 'Sums' })).toBeVisible();
   await expect(w.getByRole('img', { name: 'Right answers (%) by step' })).toBeVisible();
   await expect(w.getByRole('list', { name: 'Legend' }).getByText('Right on test sums')).toBeVisible();
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 240_000 });
@@ -36,7 +36,8 @@ test('a model trained on sums with worked steps and another text practises with 
   await expect(w.locator('.path li.done .title').last()).toHaveText('Reward learning');
 
   await nav.getByRole('button', { name: /^Projects/ }).click();
-  await expect(w.getByRole('table', { name: 'Runs' })).toContainText('Reward learning of Sums', { timeout: 10_000 });
+  await expect(w.getByRole('table', { name: 'Models' })).toContainText('Trained → Reward learning', { timeout: 10_000 });
+  await expect(w.getByRole('table', { name: 'Models' }).getByRole('row')).toHaveCount(2); // the head and one model
   await close();
 });
 
@@ -64,7 +65,7 @@ test('a bot fine-tuned on the everyday conversations practises chat', async () =
 
   const nav = w.getByRole('navigation', { name: 'Steps' });
   await nav.getByRole('button', { name: /Reward learning/ }).click();
-  await w.getByLabel('Model').selectOption({ label: 'Chatty' });
+  await expect(w.getByLabel('Model').locator('option')).toHaveText(['Reader']); // the name it got in training
   await expect(w.getByRole('radio', { name: 'Chat' })).toBeChecked();
   await w.getByRole('radio', { name: 'Sums' }).click();
   await w.getByRole('radio', { name: 'Chat' }).click();
@@ -74,7 +75,7 @@ test('a bot fine-tuned on the everyday conversations practises chat', async () =
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 240_000 });
 
   await nav.getByRole('button', { name: /^7 Chat/ }).click();
-  await expect(w.getByLabel('Bot').locator('option', { hasText: 'Chatty (practised)' })).toHaveText('Chatty (practised) — chat fine-tuned, practised');
+  await expect(w.getByLabel('Bot').locator('option')).toHaveText(['Reader — chat fine-tuned, practised']);
   await expect(w.getByRole('region', { name: 'Memory' })).toContainText('Nothing yet');
   await close();
 });

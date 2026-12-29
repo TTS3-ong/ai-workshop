@@ -470,6 +470,11 @@ details.advanced > :not(summary) { margin-top: 12px; }
 .runs-table input[type='checkbox'] { margin: 2px 0 0 2px; }
 .runs-table td.run-buttons { width: 186px; min-width: 186px; padding: 7px 0 3px; text-align: right; }
 .run-buttons button { margin: 0 0 4px 6px; padding: 3px 10px; font-size: 13px; white-space: nowrap; }
+.runs-table .steps-link { display: block; margin-top: 4px; font-size: 13px; }
+.runs-table .steps-row td { padding: 0 0 14px; }
+.steps { display: grid; margin: 0; padding: 0; list-style: none; }
+.steps li { display: grid; grid-template-columns: 20px 150px minmax(120px, 1fr) 160px 80px 250px; gap: 12px; align-items: center; padding: 6px 0 6px 12px; border-left: 2px solid var(--line); }
+.steps .run-buttons { text-align: right; }
 .compare { display: grid; gap: 18px; min-width: 0; }
 .compare-table { font-variant-numeric: tabular-nums; }
 .compare-table thead th { color: var(--text); font-weight: 600; }

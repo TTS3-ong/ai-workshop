@@ -5,6 +5,7 @@ import { errorOf, LiveRun } from './LiveRun';
 import { StepFrame } from './StepFrame';
 import { canPractise, practiceModels, type PracticeKind, type PracticeRow as Row } from './practice';
 import { schedule } from './training';
+import { chosenModel, groupModels, openRun, type Model } from './models';
 
 const MAX_STEPS = 10_000_000;
 
@@ -27,8 +28,8 @@ const learn = (
     </p>
     <p>
       <strong>Sums</strong> are for models trained on one of the arithmetic datasets, also after chat fine-tuning. Fine-tuning mixes in
-      a few sums, or the model would forget them. A model fine-tuned before version 0.5.3 did forget them: fine-tune it again from the
-      model you trained in step 4.
+      a few sums, or the model would forget them. A model fine-tuned before version 0.5.3 did forget them: in Projects, go back to its
+      Training step, then fine-tune it again.
     </p>
     <p>
       With <strong>worked steps</strong>, the model writes the column additions before the answer, the way you would on paper. That is
@@ -42,13 +43,10 @@ const learn = (
   </>
 );
 
-function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
-  const [draft] = useDraft();
+function PracticeForm({ onStarted }: { onStarted: (id: string, model: Model<Row>) => void }) {
+  const [draft, setDraft] = useDraft();
   const answer = useEngine<Row[]>('/runs', '');
-  const models = answer.error !== null ? [] : answer.data && practiceModels(answer.data);
-  /** The model picked here; until then the one shown in Chat fine-tuning or Training, or the newest. */
-  const [picked, setPicked] = useState<string | null>(null);
-  const [name, setName] = useState<string | null>(null); // null: follow the model's name
+  const models = answer.error !== null ? [] : answer.data && practiceModels(groupModels(answer.data));
   const [chosen, setChosen] = useState<PracticeKind>('chat');
   const [steps, setSteps] = useState('200');
   const [busy, setBusy] = useState(false);
@@ -66,19 +64,18 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
         </p>
       </div>
     );
-  const parent = [picked, draft.finetuneRunId, draft.activeRunId].map((id) => models.find((x) => x.id === id)).find(Boolean) ?? models[0];
+  const model = chosenModel(models, draft) ?? models[0];
+  const parent = model.current;
   const kinds = canPractise(parent);
   const tasks = kinds.includes(chosen) ? chosen : kinds[0];
-  const nameText = name ?? `${parent.name} (practised)`;
   const maxSteps = Number(steps);
   const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;
-  const ok = stepsOk && nameText.trim() !== '';
 
   async function start() {
     setBusy(true);
     setError(null);
     try {
-      const body = { name: nameText.trim(), tasks, train: { max_steps: maxSteps, ...schedule(maxSteps) } };
+      const body = { name: model.name, tasks, train: { max_steps: maxSteps, ...schedule(maxSteps) } };
       // A run that was created but could not start is started again, while nothing changed.
       const key = JSON.stringify([parent.id, body]);
       if (created.current?.key !== key) {
@@ -95,7 +92,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
         setError(errorOf(s, 'The reward learning run could not start.'));
         return;
       }
-      onStarted(id);
+      onStarted(id, model);
     } finally {
       setBusy(false);
     }
@@ -106,7 +103,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
       <h3>Let your model practise</h3>
       <label className="field">
         <span>Model</span>
-        <select className="wide" value={parent.id} onChange={(e) => setPicked(e.target.value)}>
+        <select className="wide" value={model.id} onChange={(e) => setDraft((d) => ({ ...d, modelId: e.target.value }))}>
           {models.map((x) => (
             <option key={x.id} value={x.id}>
               {x.name}
@@ -133,10 +130,6 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
         )}
       </div>
       <label className="field">
-        <span>Name</span>
-        <input type="text" className="wide" value={nameText} onChange={(e) => setName(e.target.value)} maxLength={200} />
-      </label>
-      <label className="field">
         <span>Practice steps</span>
         <input type="number" min={1} max={MAX_STEPS} value={steps} onChange={(e) => setSteps(e.target.value)} />
       </label>
@@ -147,7 +140,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string) => void }) {
         </p>
       )}
       <div className="actions">
-        <button className="primary" disabled={!ok || busy} onClick={() => void start()}>
+        <button className="primary" disabled={!stepsOk || busy} onClick={() => void start()}>
           {busy ? 'Starting…' : 'Start reward learning'}
         </button>
       </div>
@@ -162,7 +155,7 @@ export function PracticeStep() {
       {draft.practiceRunId ? (
         <LiveRun key={draft.practiceRunId} runId={draft.practiceRunId} onNewRun={() => setDraft((d) => ({ ...d, practiceRunId: null }))} />
       ) : (
-        <PracticeForm onStarted={(id) => setDraft((d) => ({ ...d, practiceRunId: id }))} />
+        <PracticeForm onStarted={(id, model) => setDraft((d) => ({ ...openRun(d, model, model.current), practiceRunId: id }))} />
       )}
     </StepFrame>
   );

@@ -1,13 +1,8 @@
 import { useState } from 'react';
 import { useEngine } from '../engine-cache';
 import { useDraft } from './context';
+import { chosenModel, groupModels, type ModelRun } from './models';
 import { StepFrame } from './StepFrame';
-
-interface RunSummary {
-  id: string;
-  name: string;
-  has_checkpoint: boolean;
-}
 
 /** A fixed example: what a model might give as the next token after "The cat sat on the". */
 const EXAMPLE: { token: string; logit: number }[] = [
@@ -91,11 +86,10 @@ const learn = (
 
 export function GenerateStep() {
   const [draft, setDraft] = useDraft();
-  const { data, error: loadError } = useEngine<RunSummary[]>('/runs', 'The trained models could not be loaded.');
-  const runs = loadError ? [] : (data?.filter((x) => x.has_checkpoint) ?? null);
-  /** The model picked here; until then the one shown in Training, or the newest. */
-  const [picked, setPicked] = useState<string | null>(null);
-  const runId = [picked, draft.activeRunId].find((id) => runs?.some((x) => x.id === id)) ?? runs?.[0]?.id ?? '';
+  const { data, error: loadError } = useEngine<ModelRun[]>('/runs', 'The trained models could not be loaded.');
+  const models = loadError ? [] : data && groupModels(data).filter((m) => m.current.has_checkpoint);
+  const model = chosenModel(models ?? [], draft);
+  const runId = model?.current.id ?? '';
   const [prompt, setPrompt] = useState('');
   const [length, setLength] = useState('200');
   const [temperature, setTemperature] = useState('1.0');
@@ -133,16 +127,16 @@ export function GenerateStep() {
       <div className="split">
         <section className="group tools">
           <h3>Let a trained model write</h3>
-          {runs === null ? (
+          {models === null ? (
             <p className="muted">Loading the trained models…</p>
-          ) : runs.length === 0 ? (
+          ) : models.length === 0 ? (
             <p className="muted">No model has been trained yet. Train one in step 4 first.</p>
           ) : (
             <>
               <label className="field">
                 <span>Model</span>
-                <select className="wide" value={runId} onChange={(e) => setPicked(e.target.value)}>
-                  {runs.map((x) => (
+                <select className="wide" value={model?.id} onChange={(e) => setDraft((d) => ({ ...d, modelId: e.target.value }))}>
+                  {models.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.name}
                     </option>

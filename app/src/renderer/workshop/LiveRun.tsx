@@ -23,6 +23,7 @@ const SHOW_STEPS_EVERY_MS = 100;
 type Detail = RunDetail & {
   id: string;
   name: string;
+  model_name: string;
   kind?: string;
   /** The version this one grew out of (an upgrade). */
   grown_from?: string | null;
@@ -272,7 +273,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
     <div className="run">
       <div className="run-head">
         <div>
-          <h3>{detail.name}</h3>
+          <h3>{detail.model_name}</h3>
           <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
         </div>
         {(live.status === 'running' || live.status === 'paused' || live.status === 'finished') && (

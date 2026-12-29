@@ -172,6 +172,8 @@ def import_aiw(store: RunStore, path: Path) -> Run:
     except Exception:  # noqa: BLE001 - a broken or crafted file of any kind
         raise ShareError(NOT_A_MODEL) from None
 
+    for key in ("parent", "family", "used_at"):
+        settings.pop(key, None)  # a model of its own here, whatever it was on the other computer
     run = store.create(name.strip()[:200], settings)
     try:
         (run.dir / "tokenizer.json").write_bytes(tokenizer)

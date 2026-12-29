@@ -164,6 +164,7 @@ def test_who_knows_sums():
     sums = {"source": ["shakespeare", "arithmetic"]}
     assert _knows_sums(sums) and _knows_sums({**sums, "kind": "practice"}) and _knows_sums({**sums, "kind": "chat", "keeps_sums": True})
     assert not _knows_sums({**sums, "kind": "chat"})  # fine-tuned before the sums were kept: it has forgotten them
+    assert not _knows_sums({**sums, "kind": "practice", "keeps_sums": False})  # practised chat after that
     assert not _knows_sums({"source": "shakespeare"}) and not _knows_sums({"kind": "open"})
 
 

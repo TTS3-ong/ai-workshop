@@ -33,7 +33,7 @@ test('a run is exported, imported again as a copy, and saved for Hugging Face', 
   const dir = mkdtempSync(join(tmpdir(), 'aiw-share-'));
   await trainedRun(w, 'Shared bard');
   await w.getByRole('button', { name: /^Projects/ }).click();
-  const rows = w.getByRole('table', { name: 'Runs' }).getByRole('row').filter({ hasText: 'Shared bard' });
+  const rows = w.getByRole('table', { name: 'Models' }).getByRole('row').filter({ hasText: 'Shared bard' });
   await expect(rows).toHaveCount(1, { timeout: 10_000 });
 
   await choose(app, join(dir, 'bard.aiw'));

@@ -40,6 +40,9 @@ export interface Draft {
   clean: CleanChoice;
   tokenizer: { kind: 'char' | 'bpe'; vocabSize: number | null; actualVocab: number } | null;
   model: ModelChoice | null;
+  /** The model the steps work on: the one trained, opened or picked last. */
+  modelId: string | null;
+  /** The training run shown in step 4. */
   activeRunId: string | null;
   /** The fine-tuning run shown in step 6 (own or open model). */
   finetuneRunId: string | null;
@@ -56,6 +59,7 @@ export const initialDraft: Draft = {
   clean: { lowercase: false, collapse_whitespace: false, ascii_only: false },
   tokenizer: null,
   model: null,
+  modelId: null,
   activeRunId: null,
   finetuneRunId: null,
   practiceRunId: null,
@@ -113,6 +117,11 @@ export function withData(d: Draft, data: Draft['data'], clean: CleanChoice): Dra
 export function withTokenizer(d: Draft, t: NonNullable<Draft['tokenizer']>): Draft {
   const same = d.tokenizer?.kind === t.kind && d.tokenizer.actualVocab === t.actualVocab;
   return same ? { ...d, tokenizer: t } : { ...d, tokenizer: t, model: null, generated: false };
+}
+
+/** A new model starts to train: the steps after Training are still ahead of it. */
+export function withNewModel(d: Draft, runId: string): Draft {
+  return { ...d, modelId: runId, activeRunId: runId, finetuneRunId: null, practiceRunId: null, chatted: false };
 }
 
 /** A model size chosen on the Model step means a new run: Training shows its start form. */

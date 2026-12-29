@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { CloseAppsWarning } from './CloseAppsWarning';
 import { useDraft } from './context';
-import { sourceOf, textNames, type Draft } from './draft';
+import { sourceOf, textNames, withNewModel, type Draft } from './draft';
 import { errorOf, LiveRun } from './LiveRun';
 import { StepFrame } from './StepFrame';
 import { schedule } from './training';
@@ -142,7 +142,7 @@ export function TrainingStep() {
           onNewRun={draft.model ? () => setDraft({ ...draft, activeRunId: null }) : null}
         />
       ) : draft.model ? (
-        <StartForm draft={draft} onStarted={(id) => setDraft({ ...draft, activeRunId: id })} />
+        <StartForm draft={draft} onStarted={(id) => setDraft((d) => withNewModel(d, id))} />
       ) : (
         <p className="muted">Choose a model size first.</p>
       )}
