@@ -40,6 +40,7 @@ const learn = (
 
 export function botType(run: RunRow): string {
   if (run.kind === 'chat') return 'chat fine-tuned';
+  if (run.kind === 'practice' && run.settings.dataset) return 'chat fine-tuned, practised';
   if (run.kind === 'open') return 'open model, chat fine-tuned';
   return 'not fine-tuned';
 }

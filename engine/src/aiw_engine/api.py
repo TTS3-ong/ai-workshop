@@ -44,7 +44,7 @@ from .grow import grow_state, growth_problem
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig, stream_tokens
-from .practice import TRIES, PracticeTrainer
+from .practice import CHAT_TRIES, TRIES, ChatTasks, PracticeTrainer, Sums
 from .openmodels import (
     OPEN_MODELS,
     OpenModelMissing,
@@ -192,6 +192,7 @@ class FinetuneBody(BaseModel):
 
 class PracticeBody(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    tasks: Literal["sums", "chat"] = "sums"
     train: TrainSpec = TrainSpec()
 
 
@@ -263,6 +264,11 @@ def _knows_sums(settings: dict) -> bool:
     if kind == "chat" and not settings.get("keeps_sums"):  # fine-tuned by an engine before 0.4.8, on conversations alone
         return False
     return kind != "open" and _worked_steps(settings.get("source")) is not None
+
+
+def _knows_chat_tasks(settings: dict) -> bool:
+    """Whether a model can practise chat tasks: it was fine-tuned on the conversations they come from."""
+    return settings.get("kind") in ("chat", "practice") and settings.get("dataset") == EVERYDAY
 
 
 def _fingerprint(source: str | list[str]) -> tuple:
@@ -757,9 +763,11 @@ def create_app(
                     model = GPT(cfg)
                     if parent is not None:  # start from the parent's weights; a resume loads this run's own
                         model.load_state_dict(parent.load_checkpoint()["model"])
+                    chat = s.get("tasks") == "chat"
+                    tasks = ChatTasks(tok, s.get("clean")) if chat else Sums(bool(_worked_steps(s["source"])), s.get("clean"))
                     trainer = PracticeTrainer(
-                        run, tc, tok, model, hw().device, steps=bool(_worked_steps(s["source"])),
-                        clean=s.get("clean"), ckpt_meta={"model_cfg": cfg.to_dict()},
+                        run, tc, tok, model, hw().device, tasks=tasks, tries=CHAT_TRIES if chat else TRIES,
+                        ckpt_meta={"model_cfg": cfg.to_dict()},
                     )
                 elif kind == "open":
                     model, _ = load_open_model(data_dir, key)
@@ -1101,20 +1109,23 @@ def create_app(
 
     @app.post("/runs/{run_id}/practice")
     def practice(run_id: str, body: PracticeBody):
-        """Reward learning: a new run that practises sums, starting from a model trained on arithmetic."""
+        """Reward learning: a new run that practises sums or chat tasks, starting from a model that learned about them."""
         parent = get_run(run_id)
         ps = parent.settings
-        if not _knows_sums(ps):
+        chat = body.tasks == "chat"
+        if chat and not _knows_chat_tasks(ps):
+            raise ApiError(400, "Chat tasks work with models fine-tuned on Everyday chat and instructions.")
+        if not chat and not _knows_sums(ps):
             raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
         trained(parent)
         cfg = ModelConfig.from_dict(ps["model"])
         t = body.train.model_dump(exclude_none=True)
-        t.setdefault("learning_rate", 3e-6)
-        t.setdefault("batch_size", 8)
+        t.setdefault("learning_rate", 5e-5 if chat else 3e-6)
+        t.setdefault("batch_size", 48 if chat else 8)  # chat tasks differ a lot: it takes many to see what helps
         t.setdefault("max_steps", 200)
         t.setdefault("warmup_steps", min(10, t["max_steps"] // 10))
         tc = TrainConfig.from_dict(t)
-        fit = assess(cfg, hw(), tc.batch_size * TRIES, memory_fraction)
+        fit = assess(cfg, hw(), tc.batch_size * (CHAT_TRIES if chat else TRIES), memory_fraction)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
         run = store.create(
@@ -1122,7 +1133,10 @@ def create_app(
             {
                 "kind": "practice",
                 "parent": parent.id,
-                "source": ps["source"],
+                "source": ps.get("source"),
+                "dataset": ps.get("dataset"),
+                "tasks": body.tasks,
+                "keeps_sums": _knows_sums(ps),
                 "memory": bool(ps.get("memory")),
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),

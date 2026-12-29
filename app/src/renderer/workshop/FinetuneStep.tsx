@@ -20,7 +20,7 @@ export type RunRow = {
   status: string;
   has_checkpoint: boolean;
   created_at: string;
-  settings: { train: { batch_size: number } };
+  settings: { train: { batch_size: number }; dataset?: string | null };
   params?: number | null;
 };
 type ChatDataset = { key: string; name: string; source: string; conversations: number; builtin: boolean; error?: string };

@@ -1,6 +1,13 @@
+import random
+
+import pytest
 import torch
 
-from aiw_engine.practice import advantages, answer_mask
+from aiw_engine.tokenizers import CharTokenizer
+from aiw_engine.model import GPT, ModelConfig
+from aiw_engine.practice import PracticeTrainer, Task, advantages
+from aiw_engine.runs import RunStore
+from aiw_engine.train import TrainConfig
 from test_share import FAST, client, wait_status  # noqa: F401 (client is a fixture)
 
 
@@ -23,10 +30,44 @@ def test_advantages_compare_each_try_with_the_other_tries_at_the_same_sum():
     assert advantages(rewards, tries=4).tolist() == [0.75, -0.25, -0.25, -0.25, 0.0, 0.0, 0.0, 0.0]
 
 
-def test_answer_mask_keeps_the_answer_up_to_its_line_end():
-    nl = 9
-    ids = torch.tensor([[1, 2, nl, 3, 4], [5, 6, 7, 8, 1]])
-    assert answer_mask(ids, {nl}).tolist() == [[1, 1, 1, 0, 0], [1, 1, 1, 1, 1]]
+class NumberTasks:
+    """Prompts of very different lengths; right is whatever starts with a certain character."""
+    max_answer = 12
+
+    def __init__(self):
+        r = random.Random(2)
+        self.test = [self.new(r) for _ in range(12)]
+
+    def new(self, rng):
+        return Task("ab c" * rng.randint(1, 20) + "=", lambda answer: answer[:1] < "c")
+
+
+def tiny_trainer(tmp_path, block_size=128, **train):
+    torch.manual_seed(5)
+    tok = CharTokenizer.train("abcdef =\n")
+    model = GPT(ModelConfig(vocab_size=tok.vocab_size, block_size=block_size, n_layer=1, n_head=2, n_embd=32, dropout=0.0))
+    cfg = TrainConfig(**{"max_steps": 40, "batch_size": 8, "learning_rate": 3e-3, **train})
+    return PracticeTrainer(RunStore(tmp_path).create("x", {}), cfg, tok, model, "cpu", tasks=NumberTasks(), ckpt_meta={})
+
+
+@pytest.mark.parametrize("block_size", [128, 24])  # with room for everything, and with a window that has to move on
+def test_answers_written_side_by_side_are_the_same_as_alone(tmp_path, block_size):
+    p = tiny_trainer(tmp_path, block_size)
+    prompts = [p.tok.encode(t.prompt) for t in p.tasks.test]
+    together = p._write(prompts, greedy=True)
+    assert [a.tolist() for a in together] == [p._write([q], greedy=True)[0].tolist() for q in prompts]
+    for a in together:
+        text = p.tok.decode(a.tolist())
+        assert 1 <= len(a) <= 12 and "\n" not in text[:-1] and (text.endswith("\n") or len(a) == 12)
+
+
+def test_rewarded_answers_become_more_likely(tmp_path):
+    p = tiny_trainer(tmp_path)
+    rewards = []
+    for _ in range(40):
+        rewards.append(p._train_step()[0]["reward"])
+        p.step += 1
+    assert sum(rewards[-5:]) / 5 > sum(rewards[:5]) / 5 + 0.3
 
 
 def test_reward_learning_runs_and_reports_how_many_sums_are_right(client):
@@ -124,3 +165,26 @@ def test_who_knows_sums():
     assert _knows_sums(sums) and _knows_sums({**sums, "kind": "practice"}) and _knows_sums({**sums, "kind": "chat", "keeps_sums": True})
     assert not _knows_sums({**sums, "kind": "chat"})  # fine-tuned before the sums were kept: it has forgotten them
     assert not _knows_sums({"source": "shakespeare"}) and not _knows_sums({"kind": "open"})
+
+
+def test_a_chat_model_practises_chat_tasks(client):
+    chat = chat_tuned(client, arithmetic_model(client, source=["shakespeare", "arithmetic"]), dataset="everyday-chat")
+    run = client.post(f"/runs/{chat['id']}/practice", json={"name": "Better", "tasks": "chat", "train": {"max_steps": 2, "batch_size": 2, **FAST}}).json()
+    s = run["settings"]
+    assert (s["tasks"], s["dataset"], s["memory"], s["keeps_sums"]) == ("chat", "everyday-chat", True, True)
+    assert client.post(f"/runs/{run['id']}/start").status_code == 200
+    wait_status(client, run["id"], "finished", timeout=120)
+    d = client.get(f"/runs/{run['id']}").json()
+    assert d["metrics"]
+    # It can practise again, chat or sums.
+    assert client.post(f"/runs/{run['id']}/practice", json={"name": "Again", "tasks": "chat"}).status_code == 200
+    assert client.post(f"/runs/{run['id']}/practice", json={"name": "Sums"}).status_code == 200
+
+
+def test_chat_tasks_need_the_everyday_conversations(client):
+    rid = arithmetic_model(client)
+    r = client.post(f"/runs/{rid}/practice", json={"name": "No", "tasks": "chat"})
+    assert r.status_code == 400
+    assert r.json()["error"] == "Chat tasks work with models fine-tuned on Everyday chat and instructions."
+    chat = chat_tuned(client, rid)
+    assert client.post(f"/runs/{chat['id']}/practice", json={"name": "No", "tasks": "chat"}).status_code == 400

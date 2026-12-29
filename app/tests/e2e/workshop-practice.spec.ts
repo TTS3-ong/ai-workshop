@@ -23,6 +23,8 @@ test('a model trained on sums with worked steps and another text practises with 
   await expect(w.getByRole('heading', { level: 2, name: 'Reward learning' })).toBeVisible();
   await expect(w.getByLabel('Model')).toHaveValue(/.+/, { timeout: 10_000 });
   await expect(w.getByLabel('Name')).toHaveValue('Sums (practised)');
+  await expect(w.getByRole('radio', { name: 'Sums' })).toBeChecked();
+  await expect(w.getByRole('radio', { name: 'Chat' })).toHaveCount(0); // it was not fine-tuned on conversations
   await w.getByLabel('Practice steps').fill('20');
   await w.getByRole('button', { name: 'Start reward learning' }).click();
 
@@ -35,5 +37,45 @@ test('a model trained on sums with worked steps and another text practises with 
 
   await nav.getByRole('button', { name: /^Projects/ }).click();
   await expect(w.getByRole('table', { name: 'Runs' })).toContainText('Reward learning of Sums', { timeout: 10_000 });
+  await close();
+});
+
+test('a bot fine-tuned on the everyday conversations practises chat', async () => {
+  const { workshop: w, close } = await openWorkshop();
+  await w.evaluate(async () => {
+    type Answer = Promise<{ status: number; data: any }>;
+    const aiw = (window as unknown as { aiw: { engineRequest: (m: string, p: string, b?: unknown) => Answer } }).aiw;
+    const every = { eval_every: 20, sample_every: 20, checkpoint_every: 20, batch_size: 8 };
+    const finished = async (id: string) => {
+      await aiw.engineRequest('POST', `/runs/${id}/start`);
+      while ((await aiw.engineRequest('GET', `/runs/${id}`)).data.status !== 'finished') await new Promise((r) => setTimeout(r, 300));
+      return id;
+    };
+    const base = await aiw.engineRequest('POST', '/runs', {
+      name: 'Reader', source: ['shakespeare', 'arithmetic'], tokenizer: { kind: 'char' }, preset: 'tiny', train: { max_steps: 20, ...every },
+    });
+    const bot = await aiw.engineRequest('POST', `/runs/${await finished(base.data.id)}/finetune`, {
+      name: 'Chatty', dataset: 'everyday-chat', train: { max_steps: 20, ...every },
+    });
+    await finished(bot.data.id);
+  });
+
+  const nav = w.getByRole('navigation', { name: 'Steps' });
+  await nav.getByRole('button', { name: /Reward learning/ }).click();
+  await w.getByLabel('Model').selectOption({ label: 'Chatty' });
+  await expect(w.getByRole('radio', { name: 'Chat' })).toBeChecked();
+  await w.getByRole('radio', { name: 'Sums' }).click();
+  await w.getByRole('radio', { name: 'Chat' }).click();
+  await w.getByLabel('Practice steps').fill('4');
+  await w.getByRole('button', { name: 'Start reward learning' }).click();
+  await expect(w.getByRole('list', { name: 'Legend' }).getByText('Right on test tasks')).toBeVisible();
+  await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 240_000 });
+  const learned = w.getByRole('list', { name: 'Watch it learn' }).getByRole('listitem').first();
+  await expect(learned).toContainText('Assistant: ');
+  await expect(learned).toContainText(/[✓✗]/);
+
+  await nav.getByRole('button', { name: /^7 Chat/ }).click();
+  await expect(w.getByLabel('Bot').locator('option', { hasText: 'Chatty (practised)' })).toHaveText('Chatty (practised) — chat fine-tuned, practised');
+  await expect(w.getByRole('region', { name: 'Memory' })).toContainText('Nothing yet');
   await close();
 });

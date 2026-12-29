@@ -1,47 +1,102 @@
-"""Reward learning: the model practises sums and is rewarded for correct answers.
+"""Reward learning: the model practises tasks and is rewarded for correct answers.
 
-Each step the model tries every sum several times, writing freely. The tries
+The tasks are sums, or for a chat model questions whose answers can be checked.
+Each step the model tries every task several times, writing freely. The tries
 that got the right answer are made more likely, the wrong ones less likely,
-compared with the other tries at the same sum. Nobody shows the model the
+compared with the other tries at the same task. Nobody shows the model the
 answer; it only learns whether its own answer was right.
 """
 
 from __future__ import annotations
 
 import random
-from collections import defaultdict
+from typing import Callable, NamedTuple, Protocol
 
 import torch
 import torch.nn.functional as F
 
 from .arithmetic import problem, read_answer
+from .chat import clean_for_chat, drop_unknown
+from .chat_tasks import SKILLS, chat_task, is_right
 from .data import CleanOptions, clean_text
 from .model import Reader
 from .runs import Run
 from .tokenizers import Tokenizer
 from .train import Trainer, TrainConfig
 
-TRIES = 8  # tries per sum and step
-TEST_SUMS = 100  # sums the model never practises on, to measure how many it gets right
-SAMPLE_SUMS = 3
+TRIES = 8  # tries per task and step
+CHAT_TRIES = 4  # fewer, for more tasks per step: chat tasks differ more than sums
+SAMPLES = 3
 TEST_SEED = 4242
 
 
+class Task(NamedTuple):
+    prompt: str
+    right: Callable[[str], bool]  # is this answer right?
+
+
+class Tasks(Protocol):
+    """What is practised. An answer is one line, at most `max_answer` tokens long."""
+
+    max_answer: int
+    test: list[Task]  # never practised, to measure how many the model gets right
+
+    def new(self, rng: random.Random) -> Task: ...
+
+
+class Sums:
+    def __init__(self, steps: bool, clean: dict | None = None):
+        self.steps = steps
+        self.clean = CleanOptions(**(clean or {}))
+        self.max_answer = 50 if steps else 6  # the longest worked answer is 46 characters
+        rng = random.Random(TEST_SEED)
+        self.test = [self.new(rng) for _ in range(100)]
+
+    def new(self, rng: random.Random) -> Task:
+        prompt, want = problem(rng, self.steps)
+        return Task(clean_text(prompt, self.clean), lambda answer: read_answer(answer, self.steps) == want)
+
+
+class ChatTasks:
+    """All skills in equal parts. Tasks the model's tokenizer can't write are left out."""
+
+    def __init__(self, tok: Tokenizer, clean: dict | None = None):
+        self.tok, self.clean = tok, clean
+        self.max_answer = 80  # the longest answer is 64 characters
+        rng = random.Random(TEST_SEED)
+        self.skills = [s for s in SKILLS if any(self._try(rng, s) for _ in range(50))]
+        if not self.skills:
+            raise ValueError("This model can't write any of the chat tasks.")
+        self.test, self._tested = [], frozenset()
+        for i in range(160):
+            self.test.append(self._task(rng, self.skills[i % len(self.skills)]))
+        self._tested = frozenset(t.prompt for t in self.test)
+
+    def _try(self, rng: random.Random, skill: str) -> Task | None:
+        prompt, answers = chat_task(rng, skill)
+        prompt, *answers = (clean_for_chat(x, self.clean) for x in (prompt, *answers))
+        if any(drop_unknown(x, self.tok)[1] for x in (prompt, *answers)):
+            return None
+        return Task(prompt, lambda answer: is_right(answer, answers))
+
+    def _task(self, rng: random.Random, skill: str) -> Task:
+        while True:
+            task = self._try(rng, skill)
+            if task and task.prompt not in self._tested:
+                return task
+
+    def new(self, rng: random.Random) -> Task:
+        return self._task(rng, rng.choice(self.skills))
+
+
 def advantages(rewards: torch.Tensor, tries: int) -> torch.Tensor:
-    """How much better each try did than the average try at the same sum."""
+    """How much better each try did than the average try at the same task."""
     r = rewards.view(-1, tries)
     return (r - r.mean(dim=1, keepdim=True)).flatten()
 
 
-def answer_mask(ids: torch.Tensor, newline_ids: set[int]) -> torch.Tensor:
-    """1 for the tokens of each answer up to and including its line end, 0 after it."""
-    is_nl = torch.isin(ids, torch.tensor(sorted(newline_ids), dtype=ids.dtype, device=ids.device)).int()
-    after = (is_nl.cumsum(dim=1) - is_nl) > 0
-    return (~after).int()
-
-
 class PracticeTrainer(Trainer):
-    """A Trainer whose steps reward correct sums instead of predicting text."""
+    """A Trainer whose steps reward correct answers instead of predicting text."""
 
     def __init__(
         self,
@@ -51,104 +106,107 @@ class PracticeTrainer(Trainer):
         model: torch.nn.Module,
         device: str,
         *,
-        steps: bool,
-        clean: dict | None,
+        tasks: Tasks,
+        tries: int = TRIES,
         ckpt_meta: dict,
     ):
         super().__init__(run, train_cfg, tok, model, None, device, ckpt_meta=ckpt_meta)  # type: ignore[arg-type]
-        self.steps = steps
-        self.clean = CleanOptions(**(clean or {}))
+        self.tasks = tasks
+        self.tries = tries
         self.newline_ids = {i for i in range(tok.vocab_size) if "\n" in tok.decode([i])}
-        self.max_answer = 50 if steps else 6  # tokens: the longest worked answer is 46 characters
-        rng = random.Random(TEST_SEED)
-        self.test = [problem(rng, steps) for _ in range(TEST_SUMS)]
 
     # --- writing answers ----------------------------------------------------
-    def _encode(self, prompt: str) -> list[int]:
-        return self.tok.encode(clean_text(prompt, self.clean))
-
     def _write(self, prompts: list[list[int]], greedy: bool) -> list[torch.Tensor]:
-        """Each prompt's answer, written token by token (prompts of the same length together)."""
-        out: list[torch.Tensor] = [torch.empty(0)] * len(prompts)
-        groups: dict[int, list[int]] = defaultdict(list)
+        """Each prompt's answer, up to its line end. Prompts of about the same length are done together."""
+        groups: dict[int, list[int]] = {}
         for i, p in enumerate(prompts):
-            groups[len(p)].append(i)
-        nl = torch.tensor(sorted(self.newline_ids), dtype=torch.long, device=self.device)
+            groups.setdefault(len(p) // 32, []).append(i)
+        out: list[torch.Tensor] = [torch.empty(0)] * len(prompts)
         self.model.eval()
         try:
-            with torch.no_grad():
-                for idxs in groups.values():
-                    x = torch.tensor([prompts[i] for i in idxs], dtype=torch.long, device=self.device)
-                    start = x.shape[1]
-                    done = torch.zeros(len(idxs), dtype=torch.bool, device=self.device)
-                    reader = Reader(self.model)
-                    for _ in range(self.max_answer):
-                        self._check_stop()
-                        with self._autocast():
-                            last = reader(x).float()
-                        nxt = last.argmax(-1, keepdim=True) if greedy else torch.multinomial(F.softmax(last, -1), 1)
-                        x = torch.cat((x, nxt), dim=1)
-                        done |= torch.isin(nxt[:, 0], nl)
-                        if bool(done.all()):
-                            break
-                    for j, i in enumerate(idxs):
-                        out[i] = x[j, start:]
+            for idxs in groups.values():
+                for i, answer in zip(idxs, self._write_together([prompts[i] for i in idxs], greedy)):
+                    out[i] = answer
         finally:
             self.model.train()
+        return out
+
+    @torch.no_grad()
+    def _write_together(self, prompts: list[list[int]], greedy: bool) -> list[torch.Tensor]:
+        """Side by side, token by token: a row with a longer prompt still reads while others already write."""
+        ends = torch.tensor([len(p) for p in prompts], device=self.device)
+        longest = int(ends.max())
+        given = torch.tensor([p + [0] * (longest - len(p)) for p in prompts], dtype=torch.long, device=self.device)
+        nl = torch.tensor(sorted(self.newline_ids), dtype=torch.long, device=self.device)
+        stops = ends + self.tasks.max_answer
+        x = given[:, : int(ends.min())]
+        done = torch.zeros(len(prompts), dtype=torch.bool, device=self.device)
+        reader = Reader(self.model)
+        while not bool(done.all()):
+            self._check_stop()
+            with self._autocast():
+                last = reader(x).float()
+            nxt = last.argmax(-1) if greedy else torch.multinomial(F.softmax(last, -1), 1)[:, 0]
+            at = x.shape[1]
+            if at < longest:
+                nxt = torch.where(at < ends, given[:, at], nxt)
+            x = torch.cat((x, nxt[:, None]), dim=1)
+            done |= (at >= ends) & (torch.isin(nxt, nl) | (at + 1 >= stops))
+        out = []
+        for row, p in zip(x, prompts):
+            answer = row[len(p) : len(p) + self.tasks.max_answer]
+            line_end = torch.isin(answer, nl).nonzero()
+            out.append(answer[: int(line_end[0]) + 1] if len(line_end) else answer)
         return out
 
     def _text(self, answer: torch.Tensor) -> str:
         return self.tok.decode(answer.tolist()).split("\n", 1)[0]
 
-    def _correct(self, answer: torch.Tensor, want: int) -> bool:
-        return read_answer(self._text(answer), self.steps) == want
+    def _right(self, answer: torch.Tensor, task: Task) -> bool:
+        return task.right(self._text(answer))
 
     # --- one step -----------------------------------------------------------
     def _train_step(self) -> tuple[dict, int]:
         rng = random.Random(self.cfg.seed * 1_000_003 + self.step)
-        sums = [problem(rng, self.steps) for _ in range(self.cfg.batch_size)]
-        prompts = [self._encode(p) for p, _ in sums for _ in range(TRIES)]
+        tasks = [self.tasks.new(rng) for _ in range(self.cfg.batch_size)]
+        prompts = [ids for t in tasks for ids in [self.tok.encode(t.prompt)] * self.tries]
         answers = self._write(prompts, greedy=False)
-        rewards = torch.tensor([float(self._correct(a, sums[i // TRIES][1])) for i, a in enumerate(answers)])
+        rewards = torch.tensor([float(self._right(a, tasks[i // self.tries])) for i, a in enumerate(answers)])
         fields = {"reward": float(rewards.mean())}
-        adv = advantages(rewards, TRIES)
-        if not bool(adv.any()):
-            return fields, 0  # every try at each sum scored the same: nothing to learn from
+        adv = advantages(rewards, self.tries)
+        n_tokens = sum(len(a) for a in answers)
+        useful = adv.nonzero()[:, 0].tolist()  # where every try at a task scored the same, there is nothing to learn
+        if not useful:
+            return fields, 0
 
-        groups: dict[tuple[int, int], list[int]] = defaultdict(list)
-        for i, (p, a) in enumerate(zip(prompts, answers)):
-            if len(a):
-                groups[(len(p), len(a))].append(i)
-        total = torch.zeros((), device=self.device)
-        count = torch.zeros((), device=self.device)
-        for (_, n), idxs in groups.items():
-            ans = torch.stack([answers[i] for i in idxs])
-            seq = torch.cat((torch.tensor([prompts[i] for i in idxs], dtype=torch.long, device=self.device), ans), dim=1)
-            seq = seq[:, -(self.model.block_size + 1):]
-            with self._autocast():
-                logits, _ = self.model(seq[:, :-1])
-            logp = F.log_softmax(logits.float(), dim=-1).gather(-1, seq[:, 1:].unsqueeze(-1)).squeeze(-1)[:, -n:]
-            mask = answer_mask(ans, self.newline_ids).float()
-            a = adv[idxs].to(self.device)
-            total = total - (a[:, None] * logp * mask).sum()
-            count = count + mask.sum()
-        self._learn(total / count.clamp(min=1))
-        return fields, int(count.item())
+        # One row for each useful try: its prompt and answer, then padding, which counts for nothing.
+        most = self.model.block_size + 1
+        rows = [torch.cat((torch.tensor(prompts[i], dtype=torch.long, device=self.device), answers[i]))[-most:] for i in useful]
+        width = max(len(row) for row in rows)
+        seq = torch.stack([F.pad(row, (0, width - len(row))) for row in rows])
+        at = torch.arange(1, width, device=self.device)
+        ends = torch.tensor([len(row) for row in rows], device=self.device)[:, None]
+        starts = ends - torch.tensor([len(answers[i]) for i in useful], device=self.device)[:, None]
+        written = ((at >= starts) & (at < ends)).float()
+        with self._autocast():
+            logits, _ = self.model(seq[:, :-1])
+        logp = F.log_softmax(logits.float(), dim=-1).gather(-1, seq[:, 1:].unsqueeze(-1)).squeeze(-1)
+        self._learn(-(adv[useful].to(self.device)[:, None] * logp * written).sum() / n_tokens)
+        return fields, n_tokens
 
     # --- measuring ----------------------------------------------------------
     def _test_answers(self, n: int) -> list[torch.Tensor]:
-        return self._write([self._encode(p) for p, _ in self.test[:n]], greedy=True)
+        return self._write([self.tok.encode(t.prompt) for t in self.tasks.test[:n]], greedy=True)
 
     def _eval(self, emit) -> None:
-        answers = self._test_answers(TEST_SUMS)
-        accuracy = sum(self._correct(a, want) for a, (_, want) in zip(answers, self.test)) / TEST_SUMS
+        test = self.tasks.test
+        accuracy = sum(self._right(a, t) for a, t in zip(self._test_answers(len(test)), test)) / len(test)
         self.run.append_metric({"step": self.step, "accuracy": accuracy})
         emit({"type": "eval", "step": self.step, "accuracy": accuracy})
 
     def _sample(self) -> str:
-        answers = self._test_answers(SAMPLE_SUMS)
         lines = []
-        for a, (p, want) in zip(answers, self.test):
-            mark = "✓" if self._correct(a, want) else "✗"
-            lines.append(f"{p.strip()}{self._text(a)}  {mark}")
+        for a, t in zip(self._test_answers(SAMPLES), self.tasks.test):
+            mark = "✓" if self._right(a, t) else "✗"
+            lines.append(f"{t.prompt.strip()}{' ' if t.prompt.endswith(' ') else ''}{self._text(a)}  {mark}")
         return "\n".join(lines)
