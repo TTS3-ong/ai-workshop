@@ -12,6 +12,7 @@ label -100, which the loss ignores, so the model learns to answer, not to ask.
 from __future__ import annotations
 
 import json
+import random
 import re
 import unicodedata
 from pathlib import Path
@@ -19,7 +20,8 @@ from pathlib import Path
 import torch
 
 from . import everyday
-from .data import ASSETS, DataError, _read_txt
+from .arithmetic import problem_lines
+from .data import ASSETS, CleanOptions, DataError, _read_txt, clean_text
 from .model import stream_tokens
 from .tokenizers import UNKNOWN, Tokenizer
 
@@ -27,6 +29,7 @@ USER = "User: "
 ASSISTANT = "Assistant: "
 END = "\n\n"
 IGNORE = -100
+SUMS_SHARE = 1 / 16  # of the training examples, for a model that knows sums: without them it forgets all of them
 
 BUILTIN_CHAT: dict[str, Path] = {"chat-basics": ASSETS / "chat_basics.jsonl"}
 EVERYDAY = "everyday-chat"  # put together by everyday.py
@@ -151,16 +154,35 @@ def readable(source: str, conversations: list[list[Message]], tok: Tokenizer, cl
     return kept or conversations
 
 
+def held_back(n: int) -> int:
+    """How many of n conversations, the last ones, are kept out of training to check the model on."""
+    return max(1, n // 10) if n > 1 else 0
+
+
+def sample_prompts(conversations: list[list[Message]], tok: Tokenizer, seed: int, clean: dict | None = None) -> list[str]:
+    """What the model answers while it learns: short first questions of the held-back conversations, each once, shuffled.
+
+    Questions with characters its tokenizer can't write are left out: they would have gaps.
+    """
+    held = conversations[len(conversations) - held_back(len(conversations)):] or conversations
+    questions = [c[0]["content"] for c in held if c[0]["role"] == "user"]
+    short = (clean_for_chat(chat_prompt([], q), clean) for q in questions if len(q) <= 80 and "\n" not in q)
+    prompts = [p for p in dict.fromkeys(short) if drop_unknown(p, tok)[1] == 0]
+    random.Random(seed).shuffle(prompts)
+    return prompts or [clean_for_chat(chat_prompt([], "Hello! Who are you?"), clean)]
+
+
 class ChatExamples:
     """Masked training examples from conversations, one conversation per row."""
 
     def __init__(self, conversations: list[list[Message]], tok: Tokenizer, block_size: int, seed: int = 1337,
-                 clean: dict | None = None):
+                 clean: dict | None = None, sums: list[bool] | None = None):
+        """`sums`: the kinds of sums the model has learned (with worked steps or not), which it goes on reading."""
         self._clean = clean
         self.dropped_chars = 0
         self.tokens = 0
         n = len(conversations)
-        n_val = max(1, n // 10) if n > 1 else 0
+        n_val = held_back(n)
         train_convs, val_convs = conversations[: n - n_val], conversations[n - n_val:]
         self._x: dict[str, torch.Tensor] = {}
         self._y: dict[str, torch.Tensor] = {}
@@ -179,6 +201,19 @@ class ChatExamples:
         self.n_train = len(self._x["train"])
         self.n_val = len(self._x["val"]) if n_val else 0
         self._gen = torch.Generator().manual_seed(seed)
+        self._sums = self._sum_rows(sums, tok, block_size, seed) if sums else None
+
+    def _sum_rows(self, kinds: list[bool], tok: Tokenizer, block_size: int, seed: int):
+        """Rows of 3 sums each, written like in the arithmetic datasets and trained in full."""
+        rng = random.Random(seed)
+        opts = CleanOptions(**(self._clean or {}))
+        rows = []
+        for i in range(4000):
+            ids = tok.encode(clean_text("\n" + problem_lines(rng, kinds[i % len(kinds)], 3), opts))[: block_size + 1]
+            pad = block_size + 1 - len(ids)
+            rows.append((ids + [0] * pad, ids + [IGNORE] * pad))
+        ids, labels = (torch.tensor(part, dtype=torch.int32) for part in zip(*rows))
+        return ids[:, :-1], labels[:, 1:]
 
     def _encode(self, conv: list[Message], tok: Tokenizer, block_size: int):
         ids: list[int] = []
@@ -199,7 +234,12 @@ class ChatExamples:
     def get(self, split: str, batch_size: int, device: str) -> tuple[torch.Tensor, torch.Tensor]:
         x, y = self._x[split], self._y[split]
         idx = torch.randint(len(x), (batch_size,), generator=self._gen)
-        return x[idx].long().to(device), y[idx].long().to(device)
+        x, y = x[idx], y[idx]
+        if self._sums is not None and split == "train":
+            here = torch.rand(batch_size, generator=self._gen) < SUMS_SHARE
+            pick = torch.randint(len(self._sums[0]), (int(here.sum()),), generator=self._gen)
+            x[here], y[here] = self._sums[0][pick], self._sums[1][pick]
+        return x.long().to(device), y.long().to(device)
 
 
 def clean_for_chat(text: str, clean: dict | None) -> str:

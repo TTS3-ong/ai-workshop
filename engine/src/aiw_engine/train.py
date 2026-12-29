@@ -10,7 +10,7 @@ import contextlib
 import math
 import time
 from dataclasses import asdict, dataclass
-from typing import Callable, Protocol
+from typing import Callable, Protocol, Sequence
 
 import numpy as np
 import torch
@@ -105,7 +105,7 @@ class Trainer:
         device: str,
         *,
         ckpt_meta: dict,
-        sample_prompt: str = "\n",
+        sample_prompts: Sequence[str] = ("\n",),
         sample_stop: str | None = None,
     ):
         self.run = run
@@ -114,7 +114,7 @@ class Trainer:
         self.batches = batches
         self.device = device
         self.ckpt_meta = ckpt_meta
-        self.sample_prompt = sample_prompt
+        self.sample_prompts = sample_prompts  # taken in turn, one per sample
         self.sample_stop = sample_stop
 
         self.model = model.to(device)
@@ -174,12 +174,13 @@ class Trainer:
             self.model.train()
 
     def _sample(self) -> str:
-        if self.sample_prompt == "\n":
+        prompt = self.sample_prompts[self.step // self.cfg.sample_every % len(self.sample_prompts)]
+        if prompt == "\n":
             start = self.tok.encode("\n")[:1] or [0]  # pretraining: start from a new line, show only new text
             prefix = ""
         else:
-            start = self.tok.encode(self.sample_prompt)[-self.model.block_size:] or [0]
-            prefix = self.sample_prompt
+            start = self.tok.encode(prompt)[-self.model.block_size:] or [0]
+            prefix = prompt
         idx = torch.tensor([start], dtype=torch.long, device=self.device)
         written: list[int] = []
         self.model.eval()

@@ -203,8 +203,18 @@ class EndWriter(torch.nn.Module):
 def test_sample_is_cut_at_the_stop_text(setup):
     cfg = TrainConfig(max_steps=1, batch_size=1, sample_tokens=10)
     t = Trainer(setup.run, cfg, setup.tok, EndWriter(setup.tok), FixedBatches(setup.tok.vocab_size, 8), "cpu",
-                ckpt_meta={}, sample_prompt="Hi:", sample_stop="\n\n")
+                ckpt_meta={}, sample_prompts=["Hi:"], sample_stop="\n\n")
     assert t._sample() == "Hi:a"
+
+
+def test_each_sample_continues_the_next_prompt(setup):
+    cfg = TrainConfig(max_steps=1, batch_size=1, sample_tokens=1, sample_every=5)
+    t = Trainer(setup.run, cfg, setup.tok, EndWriter(setup.tok), FixedBatches(setup.tok.vocab_size, 8), "cpu",
+                ckpt_meta={}, sample_prompts=["A:", "B:"])
+    starts = []
+    for t.step in (0, 5, 10):
+        starts.append(t._sample()[:2])
+    assert starts == ["A:", "B:", "A:"]
 
 
 def test_pause_mid_step_drops_the_unfinished_step(setup):

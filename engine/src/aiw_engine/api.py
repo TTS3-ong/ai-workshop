@@ -36,6 +36,7 @@ from .chat import (
     recent,
     render,
     room_for_prompt,
+    sample_prompts,
     write_reply,
 )
 from .grow import grow_state, growth_problem
@@ -242,8 +243,21 @@ def _worked_steps(source: str | list[str] | None) -> bool | None:
 
     A model that read both kinds practises with worked steps, which make a right answer easier.
     """
-    kinds = [ARITHMETIC_DATASETS[s] for s in _each(source or []) if s in ARITHMETIC_DATASETS]
+    kinds = _sums_read(source)
     return any(kinds) if kinds else None
+
+
+def _sums_read(source: str | list[str] | None) -> list[bool]:
+    """The kinds of sums among the texts: with worked steps (True) or without."""
+    return [ARITHMETIC_DATASETS[s] for s in _each(source or []) if s in ARITHMETIC_DATASETS]
+
+
+def _knows_sums(settings: dict) -> bool:
+    """Whether a model can practise sums: it read them, and fine-tuning did not make it forget them."""
+    kind = settings.get("kind", "pretrain")
+    if kind == "chat" and not settings.get("keeps_sums"):  # fine-tuned by an engine before 0.4.8, on conversations alone
+        return False
+    return kind != "open" and _worked_steps(settings.get("source")) is not None
 
 
 def _fingerprint(source: str | list[str]) -> tuple:
@@ -687,7 +701,7 @@ def create_app(
             if kind == "chat":
                 convs = readable(s["dataset"], load_conversations(s["dataset"], data_dir), tok, s.get("clean"))
                 examples = ChatExamples(convs, tok, cfg.block_size, tc.seed,
-                                        clean=s.get("clean"))
+                                        clean=s.get("clean"), sums=_sums_read(s.get("source")) if s.get("keeps_sums") else None)
             parent = None
             if not run.checkpoint_path.exists():
                 try:
@@ -730,7 +744,7 @@ def create_app(
                         model.load_state_dict(parent.load_checkpoint()["model"])
                     trainer = Trainer(
                         run, tc, tok, model, examples, hw().device, ckpt_meta={"model_cfg": cfg.to_dict()},
-                        sample_prompt=clean_for_chat(chat_prompt([], "Hello! Who are you?"), s.get("clean")),
+                        sample_prompts=sample_prompts(convs, tok, tc.seed, s.get("clean")),
                         sample_stop=END,
                     )
                 elif kind == "practice":
@@ -748,7 +762,7 @@ def create_app(
                     trainer = Trainer(
                         run, tc, tok, model, examples, hw().device,
                         ckpt_meta={"open_model": key, "block_size": model.block_size},
-                        sample_prompt=chat_prompt([], "Hello! Who are you?"), sample_stop=END,
+                        sample_prompts=sample_prompts(convs, tok, tc.seed), sample_stop=END,
                     )
                 else:
                     model = None
@@ -1066,6 +1080,7 @@ def create_app(
                 "parent": parent.id,
                 "dataset": body.dataset,
                 "source": ps.get("source"),
+                "keeps_sums": _knows_sums(ps),
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),
                 "model": ps["model"],
@@ -1082,7 +1097,7 @@ def create_app(
         """Reward learning: a new run that practises sums, starting from a model trained on arithmetic."""
         parent = get_run(run_id)
         ps = parent.settings
-        if ps.get("kind", "pretrain") not in ("pretrain", "practice") or _worked_steps(ps.get("source")) is None:
+        if not _knows_sums(ps):
             raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
         trained(parent)
         cfg = ModelConfig.from_dict(ps["model"])

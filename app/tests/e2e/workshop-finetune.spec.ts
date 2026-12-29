@@ -68,9 +68,11 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
   await openFinetune(w);
   await expect(w.locator('.loss-chart path.series')).toHaveCount(2);
   for (const line of await w.locator('.loss-chart path.series').all()) await expect(line).toHaveAttribute('d', /L/);
-  await expect(w.getByRole('list', { name: 'Watch it learn' }).getByRole('listitem').first()).toContainText(
-    'User: Hello! Who are you?',
-  );
+  const samples = await w.getByRole('list', { name: 'Watch it learn' }).locator('pre').allTextContents();
+  const asked = samples.map((s) => s.split('\nAssistant:')[0]);
+  expect(asked.length).toBeGreaterThan(1);
+  expect(asked[0]).toMatch(/^User: ./);
+  expect(new Set(asked).size).toBe(asked.length); // another question every time
   await w.getByRole('button', { name: 'New run' }).click();
   await expect(w.getByRole('button', { name: 'Start fine-tuning' })).toBeVisible();
   await close();

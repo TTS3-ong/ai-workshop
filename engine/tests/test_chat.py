@@ -224,3 +224,49 @@ def test_a_long_chat_keeps_whole_messages():
     assert recent(history, "e", tok, whole - 1) == history[2:]
     assert recent(history, "e", tok, len(chat_prompt(history[6:], "e"))) == history[6:]
     assert recent(history, "e" * 500, tok, 100) == []
+
+
+def test_the_model_is_asked_other_questions_from_the_held_back_conversations(tmp_path):
+    from aiw_engine.chat import sample_prompts
+
+    tok = CharTokenizer.train(load_text("shakespeare"))
+    asked = {}
+    for source in ("everyday-chat", "chat-basics"):
+        convs = load_conversations(source, tmp_path)
+        prompts = asked[source] = sample_prompts(convs, tok, seed=1)
+        assert len(prompts) >= 10 and len(set(prompts)) == len(prompts)
+        assert not any("  " in p for p in prompts)  # no gaps where a number was
+        assert prompts == sample_prompts(convs, tok, seed=1)  # a resumed run goes on with the same list
+        assert all(p.startswith("User: ") and p.endswith("\nAssistant: ") and p.count("\n") == 1 for p in prompts)
+    assert asked["everyday-chat"][:10] != asked["chat-basics"][:10]
+    basics = load_conversations("chat-basics", tmp_path)
+    held = {c[0]["content"] for c in basics[-15:]}
+    byte_like = CharTokenizer.train("".join(m["content"] for c in basics for m in c) + "User: Assistant: \n")
+    assert {p[len("User: "):].split("\n")[0] for p in sample_prompts(basics, byte_like, seed=1)} <= held
+
+
+def test_without_a_short_question_the_model_is_asked_who_it_is():
+    from aiw_engine.chat import sample_prompts
+
+    tok = CharTokenizer.train("abc")
+    long = [[{"role": "user", "content": "a" * 200}, {"role": "assistant", "content": "b"}]]
+    assert sample_prompts(long, tok, seed=1) == ["User: Hello! Who are you?\nAssistant: "]
+
+
+def test_a_model_that_knows_sums_goes_on_reading_a_few_of_them(tmp_path):
+    import re
+
+    tok = CharTokenizer.train(load_text("shakespeare") + "0123456789+=:.,")
+    convs = load_conversations("chat-basics", tmp_path)
+
+    def sum_rows(ex, split):
+        rows = [tok.decode(x.tolist()) for _ in range(100) for x in ex.get(split, 16, "cpu")[0]]
+        return [r for r in rows if not r.startswith("User")]
+
+    both = ChatExamples(convs, tok, 256, sums=[True, False])
+    rows = sum_rows(both, "train")
+    assert 60 < len(rows) < 150  # 1 in 16 of 1,600
+    assert any(re.match(r"\n\d{3}\+\d{3}: .*Answer \d+\n", r) for r in rows)
+    assert any(re.match(r"\n\d+\+\d+=\d+\n", r) for r in rows)
+    assert sum_rows(both, "val") == []  # the check stays about conversations
+    assert sum_rows(ChatExamples(convs, tok, 256), "train") == []

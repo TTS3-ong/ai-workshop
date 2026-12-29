@@ -469,7 +469,9 @@ def test_finetune_trains_and_chats(client):
     wait_status(client, cid, "finished", timeout=60)
     d = client.get(f"/runs/{cid}").json()
     assert d["kind"] == "chat" and d["parent_name"] == "t" and d["metrics"] and d["samples"]
-    assert d["samples"][0]["text"].startswith("User: Hello! Who are you?\nAssistant: ")
+    asked = [x["text"].split("\nAssistant: ")[0] for x in d["samples"]]
+    assert len(asked) >= 2 and len(set(asked)) == len(asked)  # another question every time
+    assert all(q.startswith("User: ") for q in asked)
     r = client.post(f"/runs/{cid}/chat", json={"messages": [{"role": "user", "content": "Hello!"}], "max_new_tokens": 30})
     assert r.status_code == 200 and isinstance(r.json()["reply"], str) and "\n\n" not in r.json()["reply"]
 
@@ -593,7 +595,9 @@ def test_open_model_run_trains_and_chats(open_client):
     assert open_client.post(f"/runs/{rid}/start").status_code == 200
     wait_status(open_client, rid, "finished", timeout=120)
     d = open_client.get(f"/runs/{rid}").json()
-    assert d["samples"][0]["text"].startswith("User: Hello! Who are you?\nAssistant: ")
+    asked = [x["text"].split("\nAssistant: ")[0] for x in d["samples"]]
+    assert len(asked) >= 2 and len(set(asked)) == len(asked)  # another question every time
+    assert all(q.startswith("User: ") for q in asked)
     msg = {"messages": [{"role": "user", "content": "Hello!"}], "max_new_tokens": 10}
     assert open_client.post(f"/runs/{rid}/chat", json=msg).status_code == 200
     assert open_client.post(f"/runs/{rid}/generate", json=GEN).status_code == 200
