@@ -105,7 +105,7 @@ export interface LauncherState {
 }
 
 /** The engine version this app needs. An installed engine of another version is set up again. */
-export const REQUIRED_ENGINE_VERSION = '0.4.9';
+export const REQUIRED_ENGINE_VERSION = '0.4.10';
 
 /** Progress of a dataset or open-model download. */
 export type DatasetEvent =

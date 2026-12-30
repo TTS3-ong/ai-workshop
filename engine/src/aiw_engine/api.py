@@ -45,7 +45,7 @@ from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_da
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig, stream_tokens
 from .models import Models
-from .practice import CHAT_TRIES, TRIES, ChatTasks, PracticeTrainer, Sums
+from .practice import CHAT_TRIES, TRIES, ChatTasks, PracticeTrainer, Sums, rows_that_fit
 from .openmodels import (
     OPEN_MODELS,
     OpenModelMissing,
@@ -775,7 +775,7 @@ def create_app(
                     tasks = ChatTasks(tok, s.get("clean"), bool(s.get("memory"))) if chat else Sums(bool(_worked_steps(s["source"])), s.get("clean"))
                     trainer = PracticeTrainer(
                         run, tc, tok, model, hw().device, tasks=tasks, tries=CHAT_TRIES if chat else TRIES,
-                        ckpt_meta={"model_cfg": cfg.to_dict()},
+                        rows_at_once=s.get("rows_at_once"), ckpt_meta={"model_cfg": cfg.to_dict()},
                     )
                 elif kind == "open":
                     model, _ = load_open_model(data_dir, key)
@@ -1160,7 +1160,7 @@ def create_app(
         t.setdefault("max_steps", 200)
         t.setdefault("warmup_steps", min(10, t["max_steps"] // 10))
         tc = TrainConfig.from_dict(t)
-        fit = assess(cfg, hw(), tc.batch_size * (CHAT_TRIES if chat else TRIES), memory_fraction)
+        rows, fit = rows_that_fit(cfg, hw(), tc.batch_size * (CHAT_TRIES if chat else TRIES), memory_fraction)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
         run = store.create(
@@ -1172,6 +1172,7 @@ def create_app(
                 "source": ps.get("source"),
                 "dataset": ps.get("dataset"),
                 "tasks": body.tasks,
+                "rows_at_once": rows,
                 "keeps_sums": _knows_sums(ps),
                 "memory": bool(ps.get("memory")),
                 "preset": ps.get("preset"),

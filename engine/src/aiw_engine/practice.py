@@ -10,7 +10,7 @@ answer; it only learns whether its own answer was right.
 from __future__ import annotations
 
 import random
-from typing import Callable, NamedTuple, Protocol
+from typing import Callable, Iterator, NamedTuple, Protocol
 
 import torch
 import torch.nn.functional as F
@@ -19,8 +19,10 @@ from .arithmetic import problem, read_answer
 from .chat import clean_for_chat, drop_unknown
 from .chat_tasks import ABOUT_THE_USER, SKILLS, chat_task, is_right
 from .data import CleanOptions, clean_text
-from .model import Reader
+from .hardware import HardwareInfo
+from .model import ModelConfig, Reader
 from .runs import Run
+from .sizing import Fit, assess
 from .tokenizers import Tokenizer
 from .train import Trainer, TrainConfig
 
@@ -94,6 +96,13 @@ class ChatTasks:
         return self._task(rng, rng.choice(self.skills + [s for s in self.skills if s == "memory"]))
 
 
+def rows_that_fit(cfg: ModelConfig, hw: HardwareInfo, rows: int, memory_fraction: float = 1.0) -> tuple[int, Fit]:
+    """How many of a step's `rows` (tries) to learn from at once. In parts it takes longer, but it needs less memory."""
+    while (fit := assess(cfg, hw, rows, memory_fraction)).status != "fits" and rows > 1:
+        rows //= 2
+    return rows, fit
+
+
 def advantages(rewards: torch.Tensor, tries: int) -> torch.Tensor:
     """How much better each try did than the average try at the same task."""
     r = rewards.view(-1, tries)
@@ -113,11 +122,15 @@ class PracticeTrainer(Trainer):
         *,
         tasks: Tasks,
         tries: int = TRIES,
+        rows_at_once: int | None = None,  # None: all
         ckpt_meta: dict,
     ):
         super().__init__(run, train_cfg, tok, model, None, device, ckpt_meta=ckpt_meta)  # type: ignore[arg-type]
         self.tasks = tasks
         self.tries = tries
+        self.rows_at_once = rows_at_once
+        # Without learning a row takes less than a quarter of the memory.
+        self.written_at_once = 4 * rows_at_once if rows_at_once else None
         self.newline_ids = {i for i in range(tok.vocab_size) if "\n" in tok.decode([i])}
 
     # --- writing answers ----------------------------------------------------
@@ -129,9 +142,11 @@ class PracticeTrainer(Trainer):
         out: list[torch.Tensor] = [torch.empty(0)] * len(prompts)
         self.model.eval()
         try:
-            for idxs in groups.values():
-                for i, answer in zip(idxs, self._write_together([prompts[i] for i in idxs], greedy)):
-                    out[i] = answer
+            for group in groups.values():
+                n = self.written_at_once or len(group)
+                for idxs in (group[k : k + n] for k in range(0, len(group), n)):
+                    for i, answer in zip(idxs, self._write_together([prompts[i] for i in idxs], greedy)):
+                        out[i] = answer
         finally:
             self.model.train()
         return out
@@ -184,20 +199,31 @@ class PracticeTrainer(Trainer):
         if not useful:
             return fields, 0
 
-        # One row for each useful try: its prompt and answer, then padding, which counts for nothing.
+        n = self.rows_at_once or len(useful)
+
+        def losses() -> Iterator[torch.Tensor]:
+            for k in range(0, len(useful), n):
+                part = useful[k : k + n]
+                yield self._loss([prompts[i] for i in part], [answers[i] for i in part], adv[part]) / n_tokens
+
+        self._learn(losses())
+        return fields, n_tokens
+
+    def _loss(self, prompts: list[list[int]], answers: list[torch.Tensor], adv: torch.Tensor) -> torch.Tensor:
+        """Smaller when the answers with a good advantage are likelier, and the others less likely."""
+        # One row for each answer: its prompt and itself, then padding, which counts for nothing.
         most = self.model.block_size + 1
-        rows = [torch.cat((torch.tensor(prompts[i], dtype=torch.long, device=self.device), answers[i]))[-most:] for i in useful]
+        rows = [torch.cat((torch.tensor(p, dtype=torch.long, device=self.device), a))[-most:] for p, a in zip(prompts, answers)]
         width = max(len(row) for row in rows)
         seq = torch.stack([F.pad(row, (0, width - len(row))) for row in rows])
         at = torch.arange(1, width, device=self.device)
         ends = torch.tensor([len(row) for row in rows], device=self.device)[:, None]
-        starts = ends - torch.tensor([len(answers[i]) for i in useful], device=self.device)[:, None]
+        starts = ends - torch.tensor([len(a) for a in answers], device=self.device)[:, None]
         written = ((at >= starts) & (at < ends)).float()
         with self._autocast():
             logits, _ = self.model(seq[:, :-1])
         logp = F.log_softmax(logits.float(), dim=-1).gather(-1, seq[:, 1:].unsqueeze(-1)).squeeze(-1)
-        self._learn(-(adv[useful].to(self.device)[:, None] * logp * written).sum() / n_tokens)
-        return fields, n_tokens
+        return -(adv.to(self.device)[:, None] * logp * written).sum()
 
     # --- measuring ----------------------------------------------------------
     def _test_answers(self, n: int) -> list[torch.Tensor]:
