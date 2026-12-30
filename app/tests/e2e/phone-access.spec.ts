@@ -32,7 +32,8 @@ test('a phone is paired in Settings, controls a run, and is unpaired', async () 
   await fromMenu(w, 'Settings');
   const access = w.getByRole('checkbox', { name: 'Watch and control runs with the phone app, in the same Wi-Fi' });
   await expect(access).not.toBeChecked();
-  await access.check();
+  await access.click(); // the box changes once access really is on
+  await expect(access).toBeChecked();
   await expect(w.getByRole('img', { name: 'QR code to pair a phone' })).toBeVisible();
   if (process.env.AIW_SCREENS) await w.screenshot({ path: `${process.env.AIW_SCREENS}/settings.png` });
 
@@ -59,7 +60,8 @@ test('a phone is paired in Settings, controls a run, and is unpaired', async () 
   await w.getByRole('button', { name: 'Unpair Pixel 9' }).click();
   await expect(w.getByRole('list', { name: 'Paired phones' })).toHaveCount(0);
   expect((await call(p, 'GET', '/runs', token)).status).toBe(401);
-  await access.uncheck();
+  await access.click();
+  await expect(access).not.toBeChecked();
   await expect(call(p, 'GET', '/runs', token)).rejects.toThrow();
   await close();
 });
