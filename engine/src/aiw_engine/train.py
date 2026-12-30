@@ -10,7 +10,7 @@ import contextlib
 import math
 import time
 from dataclasses import asdict, dataclass
-from typing import Callable, Protocol, Sequence
+from typing import Callable, Iterable, Protocol, Sequence
 
 import numpy as np
 import torch
@@ -283,16 +283,17 @@ class Trainer:
         x, y = self.batches.get("train", self.cfg.batch_size, self.device)
         with self._autocast():
             _, loss = self.model(x, y)
-        self._learn(loss)
+        self._learn([loss])
         return {"loss": float(loss.item())}, x.numel()
 
-    def _learn(self, loss: torch.Tensor) -> None:
-        """Nudge the weights to make `loss` smaller."""
-        if not torch.isfinite(loss).item():
-            raise Diverged()
-        self._check_stop()
+    def _learn(self, losses: Iterable[torch.Tensor]) -> None:
+        """Nudge the weights once to make the sum of `losses` smaller. Worked out one by one, they need less memory."""
         self.optimizer.zero_grad(set_to_none=True)
-        self.scaler.scale(loss).backward()
+        for loss in losses:
+            if not torch.isfinite(loss).item():
+                raise Diverged()
+            self._check_stop()
+            self.scaler.scale(loss).backward()
         self._check_stop()  # the unfinished step is dropped: weights and step count are untouched
         self.scaler.unscale_(self.optimizer)
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)

@@ -5,8 +5,10 @@ import torch
 
 from aiw_engine.tokenizers import CharTokenizer
 from aiw_engine.model import GPT, ModelConfig
-from aiw_engine.practice import PracticeTrainer, Task, advantages
+from aiw_engine.hardware import HardwareInfo
+from aiw_engine.practice import PracticeTrainer, Task, advantages, rows_that_fit
 from aiw_engine.runs import RunStore
+from aiw_engine.sizing import GB, PRESETS, assess
 from aiw_engine.train import TrainConfig
 from test_share import FAST, client, wait_status  # noqa: F401 (client is a fixture)
 
@@ -42,12 +44,12 @@ class NumberTasks:
         return Task("ab c" * rng.randint(1, 20) + "=", lambda answer: answer[:1] < "c")
 
 
-def tiny_trainer(tmp_path, block_size=128, **train):
+def tiny_trainer(tmp_path, block_size=128, rows_at_once=None, **train):
     torch.manual_seed(5)
     tok = CharTokenizer.train("abcdef =\n")
     model = GPT(ModelConfig(vocab_size=tok.vocab_size, block_size=block_size, n_layer=1, n_head=2, n_embd=32, dropout=0.0))
     cfg = TrainConfig(**{"max_steps": 40, "batch_size": 8, "learning_rate": 3e-3, **train})
-    return PracticeTrainer(RunStore(tmp_path).create("x", {}), cfg, tok, model, "cpu", tasks=NumberTasks(), ckpt_meta={})
+    return PracticeTrainer(RunStore(tmp_path).create("x", {}), cfg, tok, model, "cpu", tasks=NumberTasks(), rows_at_once=rows_at_once, ckpt_meta={})
 
 
 @pytest.mark.parametrize("block_size", [128, 24])  # with room for everything, and with a window that has to move on
@@ -70,6 +72,42 @@ def test_rewarded_answers_become_more_likely(tmp_path):
     assert sum(rewards[-5:]) / 5 > sum(rewards[:5]) / 5 + 0.3
 
 
+def test_learning_in_parts_changes_the_model_the_same_way(tmp_path):
+    whole, parts = tiny_trainer(tmp_path / "a"), tiny_trainer(tmp_path / "b", rows_at_once=5)
+    parts.written_at_once = None  # so that chance gives both the same answers
+    sizes = []
+    parts.model.register_forward_pre_hook(lambda _, args: sizes.append(len(args[0])))
+    for p in (whole, parts):
+        torch.manual_seed(7)
+        fields, n = p._train_step()
+        assert n > 0
+    assert len(sizes) > 1 and max(sizes) <= 5
+    for a, b in zip(whole.model.parameters(), parts.model.parameters()):
+        assert torch.allclose(a, b, atol=1e-5)
+
+
+def test_long_lists_of_answers_are_written_in_parts(tmp_path, monkeypatch):
+    whole, parts = tiny_trainer(tmp_path / "a"), tiny_trainer(tmp_path / "b", rows_at_once=1)
+    prompts = [whole.tok.encode(t.prompt) for t in whole.tasks.test]
+    sizes, write = [], parts._write_together
+    monkeypatch.setattr(parts, "_write_together", lambda some, greedy: sizes.append(len(some)) or write(some, greedy))
+    assert [a.tolist() for a in parts._write(prompts * 2, True)] == [a.tolist() for a in whole._write(prompts * 2, True)]
+    assert max(sizes) <= 4
+
+
+def test_a_medium_model_can_practise_chat_on_a_home_gpu():
+    medium = PRESETS["medium"].model_config(4096)
+    gpu = HardwareInfo("cuda", "GPU", 16 * GB, 32 * GB, 8, 100 * GB)
+    assert assess(medium, gpu, 192).status == "too_big"
+    rows, fit = rows_that_fit(medium, gpu, 192)
+    assert fit.status == "fits" and 16 <= rows < 192
+    assert fit == assess(medium, gpu, rows)
+    # Where everything fits at once nothing is split, and where one row is too much it says so.
+    assert rows_that_fit(PRESETS["tiny"].model_config(100), gpu, 192)[0] == 192
+    small = HardwareInfo("cpu", None, None, 1 * GB, 2, 100 * GB)
+    assert rows_that_fit(PRESETS["xl"].model_config(4096), small, 192)[1].status == "too_big"
+
+
 def test_reward_learning_runs_and_reports_how_many_sums_are_right(client):
     rid = arithmetic_model(client)
     r = practise(client, rid)
@@ -80,6 +118,7 @@ def test_reward_learning_runs_and_reports_how_many_sums_are_right(client):
     assert client.post(f"/runs/{run['id']}/start").status_code == 200
     wait_status(client, run["id"], "finished", timeout=120)
     d = client.get(f"/runs/{run['id']}").json()
+    assert run["settings"]["rows_at_once"] == 16  # 2 sums, 8 tries each
     assert [m["step"] for m in d["metrics"]] == [0, 5]
     assert all(0 <= m["accuracy"] <= 1 for m in d["metrics"])
     assert d["samples"] and d["samples"][0]["text"].count("\n") >= 2
