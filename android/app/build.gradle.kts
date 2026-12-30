@@ -35,6 +35,7 @@ android {
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
+    testOptions.unitTests.isIncludeAndroidResources = true
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -48,6 +49,7 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }
 
 // The page comes from ../app/src/phone.

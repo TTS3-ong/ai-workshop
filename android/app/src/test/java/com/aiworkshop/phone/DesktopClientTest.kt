@@ -1,7 +1,5 @@
 package com.aiworkshop.phone
 
-import java.io.BufferedReader
-import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -10,27 +8,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
-/** The client against the desktop app's real phone access, run by Node. */
+/** The client against the desktop app's real phone access. */
 class DesktopClientTest {
-    private lateinit var node: Process
-    private lateinit var lines: BufferedReader
+    private val desktop = Desktop()
 
-    @Before fun start() {
-        node = ProcessBuilder("node", "--no-warnings", File("src/test/desktop.mjs").path).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        lines = node.inputStream.bufferedReader()
-        assertEquals("ready", lines.readLine())
-    }
+    @After fun stop() = desktop.stop()
 
-    @After fun stop() = node.destroy()
-
-    private fun desktop(command: String): String {
-        node.outputStream.run { write("$command\n".toByteArray()); flush() }
-        return lines.readLine()
-    }
-
+    private fun desktop(command: String) = desktop.ask(command)
     private fun code() = PairingCode.parse(desktop("code"))!!.copy(hosts = listOf("127.0.0.1"))
     private fun paired() = DesktopClient.pair(code(), "Pixel")
     private fun <T> LinkedBlockingQueue<T>.next(): T? = poll(10, TimeUnit.SECONDS)
@@ -80,8 +66,7 @@ class DesktopClientTest {
         val computer = paired()
         val client = DesktopClient(computer, { listOf(InetAddress.getByName("127.0.0.1")) })
         assertEquals(200, client.request("GET", "/runs").status)
-        node.destroy()
-        node.waitFor()
+        desktop.stop()
         assertEquals(0, client.request("GET", "/runs").status)
         assertEquals(0, client.request("POST", "/runs/r1/start").status)
     }
