@@ -78,6 +78,12 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
   expect(new Set(asked).size).toBe(asked.length); // another question every time
   await w.getByRole('button', { name: 'New run' }).click();
   await expect(w.getByRole('button', { name: 'Start fine-tuning' })).toBeVisible();
+  // It can chat now: more everyday conversations change it less.
+  await w.getByRole('radio', { name: /Everyday chat and simple facts/ }).click();
+  await w.getByText('Advanced', { exact: true }).click();
+  await expect(w.getByLabel('Learning rate')).toHaveValue('2e-4');
+  const batch = Number(await w.getByLabel('Batch size').inputValue());
+  await expect(w.getByLabel('Fine-tuning steps')).toHaveValue(String((900 * 16) / batch));
   await close();
 });
 

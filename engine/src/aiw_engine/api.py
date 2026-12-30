@@ -227,6 +227,9 @@ class ChatBody(BaseModel):
 # Answering and following instructions are new skills for a model that only ever continued text. With many varied
 # conversations it can learn them with big nudges; with few it would only learn them by heart.
 EVERYDAY_LR, EVERYDAY_STEPS = 6e-4, 4500
+# A bot that learned them already would lose some of what it can: after 900 steps of 16 conversations, a Medium that had
+# 358 of 400 right in the bot test had 333. With smaller nudges it had 350, and it learned the new facts just as well.
+EVERYDAY_AGAIN_LR, EVERYDAY_AGAIN_EXAMPLES = 2e-4, 900 * 16
 
 
 def finetune_train(train: TrainSpec, conversations: int, lr: float, batch_size: int, most_steps: int = 2000) -> TrainConfig:
@@ -1134,8 +1137,13 @@ def create_app(
         cfg = ModelConfig.from_dict(ps["model"])
         convs = readable(body.dataset, load_conversations(body.dataset, data_dir), tok, ps.get("clean"))
         ChatExamples(convs, tok, cfg.block_size, clean=ps.get("clean"))  # surface data problems now, not at start
-        lr, most_steps = (EVERYDAY_LR, EVERYDAY_STEPS) if body.dataset in EVERYDAY_SETS else (1e-4, 2000)
-        tc = finetune_train(body.train, len(convs), lr, min(int(ps["train"]["batch_size"]), 16), most_steps)
+        batch = min(int(ps["train"]["batch_size"]), 16)
+        lr, most_steps = 1e-4, 2000
+        if body.dataset in EVERYDAY_SETS:
+            lr, most_steps = EVERYDAY_LR, EVERYDAY_STEPS
+            if _knows_chat_tasks(ps):
+                lr, most_steps = EVERYDAY_AGAIN_LR, round(EVERYDAY_AGAIN_EXAMPLES / (body.train.batch_size or batch))
+        tc = finetune_train(body.train, len(convs), lr, batch, most_steps)
         fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")

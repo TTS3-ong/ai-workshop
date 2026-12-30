@@ -10,7 +10,8 @@ import { errorOf, LiveRun } from './LiveRun';
 import { FitLine } from './ModelStep';
 import { chosenModel, groupModels, type ModelRun } from './models';
 import { StepFrame } from './StepFrame';
-import { EVERYDAY, finetuneSteps, schedule } from './training';
+import { canPractise } from './practice';
+import { EVERYDAY, EVERYDAY_AGAIN, finetuneSteps, schedule } from './training';
 
 const MAX_STEPS = 10_000_000;
 
@@ -186,6 +187,8 @@ export function FinetuneForm(props: {
   fixedName?: boolean;
   defaultLr: string;
   defaultBatch: number;
+  /** It is a bot that learned the everyday conversations already. */
+  chats?: boolean;
   /** The model's size, for the warning to close other programs; null when unknown. */
   params: number | null;
   create: (body: FinetuneBody) => Promise<EngineResponse<{ id: string }>>;
@@ -209,10 +212,12 @@ export function FinetuneForm(props: {
 
   // A model trained here learns to answer from the everyday conversations; an open model already knows more than they teach.
   const everyday = dataset !== null && EVERYDAY.sources.includes(dataset.source) && 'run_id' in props.target;
-  const lr = lrTyped ?? (everyday ? EVERYDAY.lr : props.defaultLr);
+  const lr = lrTyped ?? (!everyday ? props.defaultLr : props.chats ? EVERYDAY_AGAIN.lr : EVERYDAY.lr);
   const batchN = Number(batch);
   const batchOk = Number.isInteger(batchN) && batchN >= 1 && batchN <= 4096;
-  const stepsText = steps ?? String(finetuneSteps(dataset?.conversations ?? 0, batchOk ? batchN : props.defaultBatch, everyday ? EVERYDAY.mostSteps : undefined));
+  const batchUsed = batchOk ? batchN : props.defaultBatch;
+  const mostSteps = !everyday ? undefined : props.chats ? Math.round(EVERYDAY_AGAIN.examples / batchUsed) : EVERYDAY.mostSteps;
+  const stepsText = steps ?? String(finetuneSteps(dataset?.conversations ?? 0, batchUsed, mostSteps));
   const maxSteps = Number(stepsText);
   const stepsOk = Number.isInteger(maxSteps) && maxSteps >= 1 && maxSteps <= MAX_STEPS;
   const lrOk = Number(lr) > 0 && Number(lr) <= 1;
@@ -332,6 +337,7 @@ function OwnTrack({ onStarted }: { onStarted: (id: string, modelId: string) => v
       fixedName
       defaultLr="1e-4"
       defaultBatch={Math.min(parent.settings.train.batch_size, 16)}
+      chats={canPractise(parent).includes('chat')}
       params={parent.params ?? null}
       create={(body) => window.aiw.engineRequest<{ id: string }>('POST', `/runs/${parent.id}/finetune`, body)}
       onStarted={(id) => onStarted(id, model.id)}

@@ -144,6 +144,8 @@ export function formatDuration(seconds: number): string {
 
 /** The built-in everyday conversations, alone or with simple facts: enough of them for bigger nudges and more steps. */
 export const EVERYDAY = { sources: ['everyday-chat', 'everyday-facts'], lr: '6e-4', mostSteps: 4500 };
+/** For a bot that learned them already: smaller nudges and fewer conversations, so it keeps what it can do. */
+export const EVERYDAY_AGAIN = { lr: '2e-4', examples: 900 * 16 };
 
 /** Default fine-tuning length: about three passes over the conversations, from 100 to 2000 (or `most`) steps. */
 export function finetuneSteps(conversations: number, batchSize: number, most = 2000): number {

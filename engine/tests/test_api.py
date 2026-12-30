@@ -460,6 +460,21 @@ def test_finetune_defaults_follow_the_plan(client):
     assert t["learning_rate"] == 6e-4 and t["max_steps"] == 4500 and t["warmup_steps"] == 100
 
 
+def test_a_bot_that_can_chat_already_learns_more_with_smaller_nudges(client):
+    parent = tiny_parent(client)
+    chat = client.post(f"/runs/{parent}/finetune", json=finetune_body(dataset="everyday-chat")).json()["id"]
+    client.post(f"/runs/{chat}/start")
+    wait_status(client, chat, "finished", timeout=60)
+    t = client.post(f"/runs/{chat}/finetune", json={"name": "f", "dataset": "everyday-facts"}).json()["settings"]["train"]
+    assert t["learning_rate"] == 2e-4 and t["max_steps"] * t["batch_size"] == 900 * 16
+    # Other conversations are as before, and what the user sets always counts.
+    t = client.post(f"/runs/{chat}/finetune", json={"name": "b", "dataset": "chat-basics"}).json()["settings"]["train"]
+    assert t["learning_rate"] == 1e-4
+    own = {"learning_rate": 1e-3, "max_steps": 7, "batch_size": 8}
+    t = client.post(f"/runs/{chat}/finetune", json={"name": "o", "dataset": "everyday-facts", "train": own}).json()["settings"]["train"]
+    assert {k: t[k] for k in own} == own
+
+
 def test_finetune_trains_and_chats(client):
     parent = tiny_parent(client)
     child = client.post(f"/runs/{parent}/finetune", json=finetune_body()).json()
