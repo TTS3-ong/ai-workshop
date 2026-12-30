@@ -105,7 +105,7 @@ export interface LauncherState {
 }
 
 /** The engine version this app needs. An installed engine of another version is set up again. */
-export const REQUIRED_ENGINE_VERSION = '0.4.11';
+export const REQUIRED_ENGINE_VERSION = '0.4.12';
 
 /** Progress of a dataset or open-model download. */
 export type DatasetEvent =
@@ -146,7 +146,7 @@ export interface AiwApi {
   cancelDownload(key: string): Promise<void>;
   /** Ask the user for their own text: one .txt file, or a folder of them. */
   chooseTextSource(kind: 'file' | 'folder'): Promise<string | null>;
-  /** Ask where to save a shared model, which .aiw file to import, or which folder gets the Hugging Face files. */
+  /** Ask where to save a shared model, which .aiw file to import, which folder gets the Hugging Face files, or where to save a file for LM Studio. */
   chooseSharePath(kind: SharePathKind, defaultName?: string): Promise<string | null>;
   onDatasetEvent(cb: (e: DatasetEvent) => void): () => void;
   /** Download an open model's files (fine-tuning step). Resolves true when every file is complete. */
@@ -167,4 +167,4 @@ export interface AiwApi {
   onUpdateState(cb: (s: UpdateState) => void): () => void;
 }
 
-export type SharePathKind = 'save-aiw' | 'open-aiw' | 'hf-folder';
+export type SharePathKind = 'save-aiw' | 'open-aiw' | 'hf-folder' | 'save-gguf';

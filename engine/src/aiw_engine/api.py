@@ -56,6 +56,7 @@ from .openmodels import (
     open_tokenizer,
 )
 from .runs import Run, RunStore
+from .gguf_export import export_gguf
 from .hf_export import export_hf
 from .share import ShareError, export_aiw, import_aiw
 from .sizing import PRESETS, assess, count_params, estimate_memory, fit_for
@@ -895,6 +896,18 @@ def create_app(
             raise ApiError(400, str(exc)) from None
         except OSError as exc:
             raise ApiError(400, f"The files could not be saved: {exc.strerror or exc}") from None
+        return {"path": body.path}
+
+    @app.post("/runs/{run_id}/export-gguf")
+    def export_run_gguf(run_id: str, body: PathBody):
+        """Save the run as one GGUF file, for LM Studio."""
+        run = exportable(run_id)
+        try:
+            export_gguf(run, listed(run)["model_name"], Path(body.path))
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from None
+        except OSError as exc:
+            raise ApiError(400, f"The file could not be saved: {exc.strerror or exc}") from None
         return {"path": body.path}
 
     @app.post("/runs/import")
