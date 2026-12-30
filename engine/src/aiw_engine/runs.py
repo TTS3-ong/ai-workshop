@@ -6,6 +6,7 @@ Layout on disk, one folder per run:
     <root>/<id>/samples.jsonl   text the model wrote during training
     <root>/<id>/checkpoint.pt   model + optimizer state to resume from
     <root>/<id>/tokenizer.json
+    <root>/<id>/bot_test.json   how many questions of the bot test it got right
     <root>/<id>.memory.json     what a model with a memory knows about the user (see models.py)
 """
 
@@ -128,6 +129,20 @@ class Run:
             text = "".join(json.dumps(r) + "\n" for r in kept)
             write_atomic(self.dir / file, lambda p, text=text: p.write_text(text, encoding="utf-8"))
 
+    # --- bot test ---------------------------------------------------------
+    def bot_test(self) -> dict[str, int]:
+        """Right answers of each skill tested so far. Training on makes them out of date."""
+        path = self.dir / "bot_test.json"
+        if not path.exists() or not self.checkpoint_path.exists():
+            return {}
+        saved = json.loads(retried(lambda: path.read_text(encoding="utf-8")))
+        return saved["right"] if saved["checkpoint"] == self.checkpoint_mark() else {}
+
+    def save_bot_test(self, right: dict[str, int], mark: list[int]) -> None:
+        """`mark` is the checkpoint_mark() of the weights that were tested."""
+        text = json.dumps({"checkpoint": mark, "right": right})
+        write_atomic(self.dir / "bot_test.json", lambda p: p.write_text(text, encoding="utf-8"))
+
     # --- memory, where engine 0.4.8 kept it -----------------------------------
     def old_memory(self) -> list[dict]:
         path = self.dir / "memory.json"
@@ -140,6 +155,11 @@ class Run:
     @property
     def checkpoint_path(self) -> Path:
         return self.dir / "checkpoint.pt"
+
+    def checkpoint_mark(self) -> list[int]:
+        """Changes when the checkpoint does."""
+        st = self.checkpoint_path.stat()
+        return [st.st_mtime_ns, st.st_size]
 
     def save_checkpoint(self, state: dict) -> None:
         write_atomic(self.checkpoint_path, lambda p: torch.save(state, p))

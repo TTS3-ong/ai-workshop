@@ -56,8 +56,8 @@ def tiny_trainer(tmp_path, block_size=128, rows_at_once=None, **train):
 def test_answers_written_side_by_side_are_the_same_as_alone(tmp_path, block_size):
     p = tiny_trainer(tmp_path, block_size)
     prompts = [p.tok.encode(t.prompt) for t in p.tasks.test]
-    together = p._write(prompts, greedy=True)
-    assert [a.tolist() for a in together] == [p._write([q], greedy=True)[0].tolist() for q in prompts]
+    together = p.writer.write(prompts, greedy=True)
+    assert [a.tolist() for a in together] == [p.writer.write([q], greedy=True)[0].tolist() for q in prompts]
     for a in together:
         text = p.tok.decode(a.tolist())
         assert 1 <= len(a) <= 12 and "\n" not in text[:-1] and (text.endswith("\n") or len(a) == 12)
@@ -74,7 +74,7 @@ def test_rewarded_answers_become_more_likely(tmp_path):
 
 def test_learning_in_parts_changes_the_model_the_same_way(tmp_path):
     whole, parts = tiny_trainer(tmp_path / "a"), tiny_trainer(tmp_path / "b", rows_at_once=5)
-    parts.written_at_once = None  # so that chance gives both the same answers
+    parts.writer.at_once = None  # so that chance gives both the same answers
     sizes = []
     parts.model.register_forward_pre_hook(lambda _, args: sizes.append(len(args[0])))
     for p in (whole, parts):
@@ -89,9 +89,9 @@ def test_learning_in_parts_changes_the_model_the_same_way(tmp_path):
 def test_long_lists_of_answers_are_written_in_parts(tmp_path, monkeypatch):
     whole, parts = tiny_trainer(tmp_path / "a"), tiny_trainer(tmp_path / "b", rows_at_once=1)
     prompts = [whole.tok.encode(t.prompt) for t in whole.tasks.test]
-    sizes, write = [], parts._write_together
-    monkeypatch.setattr(parts, "_write_together", lambda some, greedy: sizes.append(len(some)) or write(some, greedy))
-    assert [a.tolist() for a in parts._write(prompts * 2, True)] == [a.tolist() for a in whole._write(prompts * 2, True)]
+    sizes, write = [], parts.writer._together
+    monkeypatch.setattr(parts.writer, "_together", lambda some, greedy: sizes.append(len(some)) or write(some, greedy))
+    assert [a.tolist() for a in parts.writer.write(prompts * 2, True)] == [a.tolist() for a in whole.writer.write(prompts * 2, True)]
     assert max(sizes) <= 4
 
 
