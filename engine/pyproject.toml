@@ -1,6 +1,6 @@
 [project]
 name = "aiw-engine"
-version = "0.4.11"
+version = "0.4.12"
 description = "Training engine for AI Workshop: hardware detection, tokenizers, GPT training and a local API."
 requires-python = ">=3.11"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
     "platformdirs",
     "transformers>=4.56",
     "safetensors>=0.8.0",
+    "gguf>=0.17",
 ]
 
 [dependency-groups]

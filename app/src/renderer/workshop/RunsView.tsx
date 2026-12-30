@@ -6,7 +6,7 @@ import { textNames, withNewModel } from './draft';
 import { useDraft, useGoTo, useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
 import { groupModels, openRun, pathText, pathTo, stepName, stepOf, type Model, type ModelRun } from './models';
-import { aiwFileName, importedMessage } from './share';
+import { exportFileName, importedMessage } from './share';
 import { StepFrame } from './StepFrame';
 import { ProjectCards, UpgradeDialog, type ProjectRun } from './Projects';
 import { groupProjects, type Project } from './project-list';
@@ -228,12 +228,17 @@ export function RunsView() {
   }
 
   const exportAiw = (r: RunRow) =>
-    share('save-aiw', aiwFileName(r.model_name), (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export`, { path }),
+    share('save-aiw', exportFileName(r.model_name, '.aiw'), (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export`, { path }),
       (_d, path) => `Saved ${r.model_name} to ${path}. Send this file to a friend: they open it with Import.`);
 
   const exportHf = (r: RunRow) =>
     share('hf-folder', undefined, (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export-hf`, { path }),
       (_d, path) => `Saved ${r.model_name} for Hugging Face in ${path}. Upload the files in that folder to a new model on huggingface.co.`);
+
+  const exportGguf = (r: RunRow) =>
+    share('save-gguf', exportFileName(r.model_name, '.gguf'), (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export-gguf`, { path }),
+      (_d, path) =>
+        `Saved ${r.model_name} for LM Studio to ${path}. Put the file in LM Studio's models folder, inside two folders such as me/my-model, then choose it in LM Studio's chat.`);
 
   const importAiw = () =>
     share('open-aiw', undefined, (path) => window.aiw.engineRequest('POST', '/runs/import', { path }), (data) => {
@@ -401,6 +406,11 @@ export function RunsView() {
                               <button disabled={sharing} aria-label={`Export ${m.name} for Hugging Face`} onClick={() => void exportHf(r)}>
                                 Hugging Face
                               </button>
+                              {r.kind !== 'open' && (
+                                <button disabled={sharing} aria-label={`Export ${m.name} for LM Studio`} onClick={() => void exportGguf(r)}>
+                                  LM Studio
+                                </button>
+                              )}
                             </>
                           )}
                           {r.status !== 'running' && deleteButton(m.id, m.name, () => remove('delete-model', r, m.runs, m.name))}

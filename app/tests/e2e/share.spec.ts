@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openWorkshop } from './launch';
@@ -28,7 +28,7 @@ async function trainedRun(w: Page, name: string): Promise<void> {
 const choose = (app: ElectronApplication, path: string) =>
   app.evaluate((_e, p) => ((globalThis as any).__aiwTest.nextChosenPath = p), path);
 
-test('a run is exported, imported again as a copy, and saved for Hugging Face', async () => {
+test('a run is exported, imported again as a copy, and saved for Hugging Face and LM Studio', async () => {
   const { app, workshop: w, close } = await openWorkshop();
   const dir = mkdtempSync(join(tmpdir(), 'aiw-share-'));
   await trainedRun(w, 'Shared bard');
@@ -51,5 +51,10 @@ test('a run is exported, imported again as a copy, and saved for Hugging Face', 
   await expect(w.getByRole('status')).toContainText('Saved Shared bard for Hugging Face', { timeout: 120_000 });
   expect(existsSync(join(dir, 'hf', 'config.json'))).toBe(true);
   expect(existsSync(join(dir, 'hf', 'tokenizer.json'))).toBe(true);
+
+  await choose(app, join(dir, 'bard.gguf'));
+  await w.getByRole('button', { name: 'Export Shared bard for LM Studio' }).first().click();
+  await expect(w.getByRole('status')).toContainText('Saved Shared bard for LM Studio', { timeout: 60_000 });
+  expect(readFileSync(join(dir, 'bard.gguf')).subarray(0, 4).toString()).toBe('GGUF');
   await close();
 });

@@ -6,7 +6,7 @@ import { DOWNLOADABLE } from '../shared/catalog';
 import { APP_NAME } from '../shared/types';
 import { windowIcon } from './app-icon';
 import { hideOnClose, trayIconPath, trayMenu } from './background';
-import { withAiwExtension } from './share-path';
+import { withExtension } from './share-path';
 import { EngineProcess } from './engine';
 import { Installer } from './installer';
 import { createHandlers, type Handlers } from './ipc';
@@ -191,7 +191,11 @@ app.whenReady().then(async () => {
       const aiw = [{ name: 'AI Workshop models', extensions: ['aiw'] }];
       if (kind === 'save-aiw') {
         const r = await dialog.showSaveDialog({ defaultPath: defaultName, filters: aiw });
-        return r.canceled || !r.filePath ? null : withAiwExtension(r.filePath);
+        return r.canceled || !r.filePath ? null : withExtension(r.filePath, '.aiw');
+      }
+      if (kind === 'save-gguf') {
+        const r = await dialog.showSaveDialog({ defaultPath: defaultName, filters: [{ name: 'GGUF models', extensions: ['gguf'] }] });
+        return r.canceled || !r.filePath ? null : withExtension(r.filePath, '.gguf');
       }
       const r = await dialog.showOpenDialog(
         kind === 'open-aiw'

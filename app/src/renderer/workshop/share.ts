@@ -1,7 +1,7 @@
 /** The file name suggested when a run is exported: its name, safe for every operating system. */
-export function aiwFileName(runName: string): string {
+export function exportFileName(runName: string, extension: '.aiw' | '.gguf'): string {
   const safe = runName.replace(/[/\\:*?"<>|]/g, '-').trim();
-  return `${safe || 'model'}.aiw`;
+  return `${safe || 'model'}${extension}`;
 }
 
 /** What the Runs view says after a successful import. */
