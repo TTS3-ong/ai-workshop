@@ -39,7 +39,7 @@ const learn = (
       compare your bot with one of its own earlier steps, to see what the last one changed.
     </p>
     <p>
-      The <strong>test</strong> asks a bot fine-tuned on Everyday chat and instructions 50 small questions for each skill, like spelling or
+      The <strong>test</strong> asks a bot fine-tuned on Everyday chat 50 small questions for each skill, like spelling or
       counting. Only the whole right answer counts. Every bot gets the same questions, and reward learning never practises them, so the
       scores show whether a bigger model or more training paid off. In the test a bot always gives its most likely answer; in the chat it
       picks a little at random, so there it can get a few more wrong.

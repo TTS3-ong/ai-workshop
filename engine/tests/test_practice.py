@@ -227,6 +227,6 @@ def test_chat_tasks_need_the_everyday_conversations(client):
     rid = arithmetic_model(client)
     r = client.post(f"/runs/{rid}/practice", json={"name": "No", "tasks": "chat"})
     assert r.status_code == 400
-    assert r.json()["error"] == "Chat tasks work with models fine-tuned on Everyday chat and instructions."
+    assert r.json()["error"] == "Chat tasks work with models fine-tuned on Everyday chat."
     chat = chat_tuned(client, rid)
     assert client.post(f"/runs/{chat['id']}/practice", json={"name": "No", "tasks": "chat"}).status_code == 400

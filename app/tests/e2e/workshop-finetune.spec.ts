@@ -57,6 +57,9 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
   await w.getByRole('radio', { name: /Chat basics/ }).click();
   await expect(w.getByLabel('Fine-tuning steps')).toHaveValue('100');
   await expect(w.getByLabel('Learning rate')).toHaveValue('1e-4');
+  await w.getByRole('radio', { name: /Everyday chat and simple facts/ }).click();
+  await expect(w.getByLabel('Fine-tuning steps')).toHaveValue('4500');
+  await expect(w.getByLabel('Learning rate')).toHaveValue('6e-4');
   await w.getByRole('radio', { name: /Everyday chat and instructions/ }).click();
   await w.getByLabel('Fine-tuning steps').fill('30');
   await w.getByRole('button', { name: 'Start fine-tuning' }).click();

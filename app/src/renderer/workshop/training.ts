@@ -142,8 +142,8 @@ export function formatDuration(seconds: number): string {
   return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
 }
 
-/** The built-in everyday conversations: enough of them for bigger nudges and more steps. */
-export const EVERYDAY = { source: 'everyday-chat', lr: '6e-4', mostSteps: 4500 };
+/** The built-in everyday conversations, alone or with simple facts: enough of them for bigger nudges and more steps. */
+export const EVERYDAY = { sources: ['everyday-chat', 'everyday-facts'], lr: '6e-4', mostSteps: 4500 };
 
 /** Default fine-tuning length: about three passes over the conversations, from 100 to 2000 (or `most`) steps. */
 export function finetuneSteps(conversations: number, batchSize: number, most = 2000): number {

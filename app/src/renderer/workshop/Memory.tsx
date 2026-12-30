@@ -21,7 +21,7 @@ export function Memory({ runId, title }: { runId: string; title: string }) {
       <h3>{title}</h3>
       {data && !data.available && (
         <p className="muted small">
-          This bot has no memory. Bots that you fine-tune on <strong>Everyday chat and instructions</strong> have one, since version 0.5.3.
+          This bot has no memory. Bots that you fine-tune on <strong>Everyday chat</strong> have one, since version 0.5.3.
         </p>
       )}
       {data?.available && data.notes.length === 0 && (

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import random
 
-from . import everyday
+from . import everyday, facts
 from .chat import chat_prompt
 
 ASKED = everyday.TOLD  # what the user can ask about themselves
@@ -78,6 +78,11 @@ def chat_task(r: random.Random, skill: str) -> tuple[str, list[str]]:
     """The prompt of a new task, and every answer that is right."""
     notes, q, answers = SKILLS[skill](r)
     return chat_prompt(notes, everyday.typed(r, q)), answers
+
+
+def fact_questions() -> list[tuple[str, list[str]]]:
+    """For the bot test: every fact, asked in words that are not in the conversations, and its answer."""
+    return [(chat_prompt([], q), [says]) for _, q, says in facts.FACTS]
 
 
 def is_right(reply: str, answers: list[str]) -> bool:

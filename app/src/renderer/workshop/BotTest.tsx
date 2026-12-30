@@ -62,7 +62,7 @@ export function BotTest({ first, second }: { first: string; second: string | nul
       <h3>Test</h3>
       {loaded && testable.length === 0 && (
         <p className="muted small">
-          The test is for bots that you fine-tune on <strong>Everyday chat and instructions</strong>.
+          The test is for bots that you fine-tune on <strong>Everyday chat</strong>.
         </p>
       )}
       {loaded && testable.length > 0 && !started && asking === null && (

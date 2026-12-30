@@ -28,6 +28,7 @@ describe('practiceModels', () => {
     expect(canPractise(bot('chat', { source: ['alice', 'arithmetic'], dataset: 'everyday-chat', keeps_sums: true }))).toEqual(['chat', 'sums']);
     expect(canPractise(bot('chat', { source: 'arithmetic', dataset: 'everyday-chat' }))).toEqual(['chat']);
     expect(canPractise(bot('practice', { source: null, dataset: 'everyday-chat' }))).toEqual(['chat']);
+    expect(canPractise(bot('chat', { source: 'alice', dataset: 'everyday-facts' }))).toEqual(['chat']);
     expect(canPractise(bot('chat', { source: 'alice', dataset: 'chat-basics' }))).toEqual([]);
     expect(canPractise(bot('open', { dataset: 'everyday-chat' }))).toEqual([]);
     expect(canPractise(bot('chat', { dataset: 'everyday-chat' }, false))).toEqual([]);

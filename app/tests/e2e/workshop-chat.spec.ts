@@ -128,6 +128,7 @@ test('a bot gets a score for each skill, next to the bot it is compared with', a
   const scores = panel.getByRole('table', { name: 'Right answers' });
   await expect(scores.getByRole('row', { name: /^All together \d+ of \d+$/ })).toBeVisible({ timeout: 120_000 });
   await expect(scores.getByRole('row', { name: /^Spelling \d+ of 50$/ })).toBeVisible();
+  await expect(scores.getByRole('row', { name: /^Simple facts \d+ of 50$/ })).toBeVisible();
   await expect(panel.getByRole('button')).toHaveCount(0); // the same questions would only give the same score
 
   // The score is kept. A bot fine-tuned on other conversations has none.

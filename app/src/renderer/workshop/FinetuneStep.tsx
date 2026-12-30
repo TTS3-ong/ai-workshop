@@ -43,7 +43,8 @@ const learn = (
       A small model can only talk about what it has read. The <strong>everyday conversations</strong> use simple words and small tasks: chat a
       little, tell a story, make a list, spell a word. Questions about the wide world, like those in Dolly, need a much bigger model:
       a small one answers them with words that don't make sense. Some of the everyday conversations start with notes about the user. From
-      them the model learns to use the <strong>memory</strong> it gets in the Chat step.
+      them the model learns to use the <strong>memory</strong> it gets in the Chat step. The set with <strong>simple facts</strong> also has
+      questions about nature, animals, the body, space, food and science. The model learns those facts, but it can't work out others.
     </p>
     <p>
       An <strong>open model</strong> was pretrained by others on billions of words, far more than a home computer could read. Fine-tuning
@@ -207,7 +208,7 @@ export function FinetuneForm(props: {
   }, [props.defaultName, props.defaultBatch, props.defaultLr]);
 
   // A model trained here learns to answer from the everyday conversations; an open model already knows more than they teach.
-  const everyday = dataset?.source === EVERYDAY.source && 'run_id' in props.target;
+  const everyday = dataset !== null && EVERYDAY.sources.includes(dataset.source) && 'run_id' in props.target;
   const lr = lrTyped ?? (everyday ? EVERYDAY.lr : props.defaultLr);
   const batchN = Number(batch);
   const batchOk = Number.isInteger(batchN) && batchN >= 1 && batchN <= 4096;

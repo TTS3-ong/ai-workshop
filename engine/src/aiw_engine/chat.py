@@ -23,7 +23,7 @@ from pathlib import Path
 
 import torch
 
-from . import everyday, memory
+from . import everyday, facts, memory
 from .arithmetic import problem_lines
 from .data import ASSETS, CleanOptions, DataError, _read_txt, clean_text
 from .model import stream_tokens
@@ -37,8 +37,10 @@ IGNORE = -100
 SUMS_SHARE = 1 / 16  # of the training examples, for a model that knows sums: without them it forgets all of them
 
 BUILTIN_CHAT: dict[str, Path] = {"chat-basics": ASSETS / "chat_basics.jsonl"}
-EVERYDAY = "everyday-chat"  # put together by everyday.py
-CHAT_DATASET_NAMES = {EVERYDAY: "Everyday chat and instructions (built in)", "chat-basics": "Chat basics (built in)"}
+EVERYDAY = "everyday-chat"
+EVERYDAY_SETS = {EVERYDAY: everyday.conversations, "everyday-facts": facts.conversations}  # put together by the app
+CHAT_DATASET_NAMES = {EVERYDAY: "Everyday chat and instructions (built in)",
+                      "everyday-facts": "Everyday chat and simple facts (built in)", "chat-basics": "Chat basics (built in)"}
 # Names for files the app downloads into <data_dir>/chat
 CHAT_FILE_NAMES = {"dolly.jsonl": "Dolly 15k (instructions and answers)"}
 
@@ -97,8 +99,8 @@ def _conversation(obj: object) -> list[Message] | None:
 
 def load_conversations(source: str, data_dir: Path) -> list[list[Message]]:
     """Conversations from a built-in set (by key) or a .jsonl file in <data_dir>/chat."""
-    if source == EVERYDAY:
-        return everyday.conversations()
+    if source in EVERYDAY_SETS:
+        return EVERYDAY_SETS[source]()
     path = BUILTIN_CHAT[source] if source in BUILTIN_CHAT else _chat_file(source, data_dir)
     convs = []
     for n, line in enumerate(_read_txt(path).splitlines(), start=1):
@@ -153,7 +155,7 @@ def readable(source: str, conversations: list[list[Message]], tok: Tokenizer, cl
     There are plenty of them, so one that would lose its digits or quotation marks is better left out.
     """
     stoi = getattr(tok, "stoi", None)
-    if source != EVERYDAY or getattr(tok, "kind", None) != "char" or stoi is None:
+    if source not in EVERYDAY_SETS or getattr(tok, "kind", None) != "char" or stoi is None:
         return conversations
     kept = [c for c in conversations if all(ch in stoi for text, _ in render(c) for ch in clean_for_chat(text, clean))]
     return kept or conversations

@@ -22,7 +22,7 @@ const learn = (
       learn from.
     </p>
     <p>
-      <strong>Chat</strong> is for bots fine-tuned on Everyday chat and instructions. They practise small tasks from those
+      <strong>Chat</strong> is for bots fine-tuned on Everyday chat. They practise small tasks from those
       conversations: sums, counting, spelling, repeating, opposites, comparing animals, answering from their notes, and saying so when
       nobody told them something. Only the whole right answer counts.
     </p>
@@ -58,7 +58,7 @@ function PracticeForm({ onStarted }: { onStarted: (id: string, model: Model<Row>
     return (
       <div className="group">
         <p>
-          Fine-tune a model on <strong>Everyday chat and instructions</strong> first, to practise chat. Or train one on{' '}
+          Fine-tune a model on <strong>Everyday chat</strong> first, to practise chat. Or train one on{' '}
           <strong>Arithmetic (addition)</strong> or <strong>Arithmetic with worked steps</strong>, to practise sums: choose one of them in
           step 1, alone or together with other texts.
         </p>

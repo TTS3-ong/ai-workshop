@@ -504,7 +504,7 @@ def test_chat_preview_counts_dropped_characters(client):
     assert {"text": "Yes.\n\n", "trained": True} in segments
     assert all(not s["trained"] for s in segments if s["text"].startswith("User: "))
     listed = client.get("/chat-datasets").json()
-    assert [d["key"] for d in listed] == ["everyday-chat", "chat-basics", "x"] and listed[1]["conversations"] == 150
+    assert [d["key"] for d in listed] == ["everyday-chat", "everyday-facts", "chat-basics", "x"] and listed[2]["conversations"] == 150
 
 
 def test_old_runs_count_as_pretraining(client):

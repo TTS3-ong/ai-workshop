@@ -25,7 +25,7 @@ from .arithmetic import ARITHMETIC_DATASETS
 from .benchmark import estimate_duration, suggested_steps
 from .chat import (
     END,
-    EVERYDAY,
+    EVERYDAY_SETS,
     ChatExamples,
     chat_prompt,
     clean_for_chat,
@@ -275,7 +275,7 @@ def _knows_sums(settings: dict) -> bool:
 
 def _knows_chat_tasks(settings: dict) -> bool:
     """Whether a model can practise chat tasks: it was fine-tuned on the conversations they come from."""
-    return settings.get("kind") in ("chat", "practice") and settings.get("dataset") == EVERYDAY
+    return settings.get("kind") in ("chat", "practice") and settings.get("dataset") in EVERYDAY_SETS
 
 
 def _fingerprint(source: str | list[str]) -> tuple:
@@ -1014,7 +1014,7 @@ def create_app(
                 "kind": "open",
                 "open_model": key,
                 "dataset": body.dataset,
-                "memory": body.dataset == EVERYDAY,
+                "memory": body.dataset in EVERYDAY_SETS,
                 "train": tc.to_dict(),
                 "fit": fit.to_dict(),
                 "tokenizer": {"kind": "bpe", "vocab_size": tok.vocab_size},
@@ -1134,7 +1134,7 @@ def create_app(
         cfg = ModelConfig.from_dict(ps["model"])
         convs = readable(body.dataset, load_conversations(body.dataset, data_dir), tok, ps.get("clean"))
         ChatExamples(convs, tok, cfg.block_size, clean=ps.get("clean"))  # surface data problems now, not at start
-        lr, most_steps = (EVERYDAY_LR, EVERYDAY_STEPS) if body.dataset == EVERYDAY else (1e-4, 2000)
+        lr, most_steps = (EVERYDAY_LR, EVERYDAY_STEPS) if body.dataset in EVERYDAY_SETS else (1e-4, 2000)
         tc = finetune_train(body.train, len(convs), lr, min(int(ps["train"]["batch_size"]), 16), most_steps)
         fit = assess(cfg, hw(), tc.batch_size, memory_fraction)
         if fit.status == "too_big":
@@ -1148,7 +1148,7 @@ def create_app(
                 "dataset": body.dataset,
                 "source": ps.get("source"),
                 "keeps_sums": _knows_sums(ps),
-                "memory": body.dataset == EVERYDAY,  # its conversations teach how to use notes
+                "memory": body.dataset in EVERYDAY_SETS,  # its conversations teach how to use notes
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),
                 "model": ps["model"],
@@ -1167,7 +1167,7 @@ def create_app(
         ps = parent.settings
         chat = body.tasks == "chat"
         if chat and not _knows_chat_tasks(ps):
-            raise ApiError(400, "Chat tasks work with models fine-tuned on Everyday chat and instructions.")
+            raise ApiError(400, "Chat tasks work with models fine-tuned on Everyday chat.")
         if not chat and not _knows_sums(ps):
             raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
         trained(parent)
@@ -1272,7 +1272,7 @@ def create_app(
             return tok, None
 
     def tested(run: Run, tasks: ChatTasks | None) -> dict:
-        return {"skills": tasks.skills if tasks else [], "questions": BOT_TEST, "right": run.bot_test() if tasks else {}}
+        return {"skills": list(tasks.bot_test) if tasks else [], "questions": BOT_TEST, "right": run.bot_test() if tasks else {}}
 
     @app.get("/runs/{run_id}/bot-test")
     def show_bot_test(run_id: str):
@@ -1286,7 +1286,7 @@ def create_app(
         run = get_run(run_id)
         tok, tasks = bot_test_of(run)
         if tasks is None:
-            raise ApiError(400, "The test works with models fine-tuned on Everyday chat and instructions.")
+            raise ApiError(400, "The test works with models fine-tuned on Everyday chat.")
         questions = tasks.bot_test.get(body.skill)
         if questions is None:
             raise ApiError(400, "This bot can't be tested on that.")
@@ -1296,7 +1296,7 @@ def create_app(
                 mark = run.checkpoint_mark()
                 model, _ = load_for_generation(run, device)
                 rows, _ = rows_that_fit(model.cfg, hw(), len(questions), memory_fraction)
-                writer = Writer(model, tok, tasks.max_answer, device, at_once=written_at_once(rows))
+                writer = Writer(model, tok, tasks.max_test_answer, device, at_once=written_at_once(rows))
                 right = sum(writer.right(a, t) for a, t in zip(writer.test(questions), questions))
             except Exception as exc:
                 generation_failed(exc)

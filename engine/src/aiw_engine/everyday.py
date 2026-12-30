@@ -738,12 +738,13 @@ def with_notes(r: random.Random) -> tuple[str, list[Turn]]:
     return " ".join(x.strip() for x in said), [(typed(r, q), x) for q, x in turns]
 
 
+def messages(turns: list[Turn]) -> list[dict]:
+    return [m for q, x in turns for m in ({"role": "user", "content": q}, {"role": "assistant", "content": x})]
+
+
 @lru_cache(maxsize=1)
 def conversations() -> list[list[dict]]:
     """Always the same conversations, as {"role", "content"} messages."""
-    def messages(turns: list[Turn]) -> list[dict]:
-        return [m for q, x in turns for m in ({"role": "user", "content": q}, {"role": "assistant", "content": x})]
-
     r = random.Random(20)
     out = [messages(conversation(r)) for _ in range(CONVERSATIONS)]
     for _ in range(WITH_NOTES):

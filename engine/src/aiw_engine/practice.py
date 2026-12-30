@@ -18,7 +18,7 @@ import torch.nn.functional as F
 
 from .arithmetic import problem, read_answer
 from .chat import clean_for_chat, drop_unknown
-from .chat_tasks import ABOUT_THE_USER, SKILLS, chat_task, is_right
+from .chat_tasks import ABOUT_THE_USER, SKILLS, chat_task, fact_questions, is_right
 from .data import CleanOptions, clean_text
 from .hardware import HardwareInfo
 from .model import ModelConfig, Reader
@@ -72,6 +72,7 @@ class ChatTasks:
     def __init__(self, tok: Tokenizer, clean: dict | None = None, notes: bool = True):
         self.tok, self.clean = tok, clean
         self.max_answer = 80  # the longest answer is 64 characters
+        self.max_test_answer = 110  # and the longest one about a fact 85
         rng = random.Random(TEST_SEED)
         self.skills = [s for s in SKILLS if (notes or s not in ABOUT_THE_USER) and any(self._try(rng, s) for _ in range(50))]
         if not self.skills:
@@ -82,9 +83,14 @@ class ChatTasks:
         self._tested = frozenset(t.prompt for t in tests)
         self.test = tests[:160]
         self.bot_test = {skill: tests[i::n] for i, skill in enumerate(self.skills)}  # the same questions every time
+        about_facts = [t for q in fact_questions() if (t := self._written(*q))]
+        if len(about_facts) >= BOT_TEST:  # facts are only asked in the test: guessing can't teach them
+            self.bot_test["facts"] = random.Random(TEST_SEED).sample(about_facts, BOT_TEST)
 
     def _try(self, rng: random.Random, skill: str) -> Task | None:
-        prompt, answers = chat_task(rng, skill)
+        return self._written(*chat_task(rng, skill))
+
+    def _written(self, prompt: str, answers: list[str]) -> Task | None:
         prompt, *answers = (clean_for_chat(x, self.clean) for x in (prompt, *answers))
         if any(drop_unknown(x, self.tok)[1] for x in (prompt, *answers)):
             return None

@@ -11,6 +11,7 @@ export const SKILL_NAMES: Record<string, string> = {
   comparing: 'Comparing animals',
   memory: 'Using its memory',
   'not told': 'Saying it was not told',
+  facts: 'Simple facts',
 };
 
 /** The first skill without a score, or null when the test is done. */

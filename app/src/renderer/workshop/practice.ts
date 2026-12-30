@@ -1,9 +1,8 @@
 import type { Model, ModelRun } from './models';
+import { EVERYDAY } from './training';
 
 /** The datasets with sums: a model that read one of them can practise sums. */
 export const ARITHMETIC_SOURCES = ['arithmetic', 'arithmetic-steps'];
-/** The conversations that the chat tasks come from. */
-export const EVERYDAY_CHAT = 'everyday-chat';
 
 export type PracticeKind = 'chat' | 'sums';
 export type PracticeRow = ModelRun & {
@@ -17,7 +16,7 @@ export type PracticeRow = ModelRun & {
 export function canPractise({ kind, has_checkpoint, settings }: Pick<PracticeRow, 'kind' | 'has_checkpoint' | 'settings'>): PracticeKind[] {
   if (!has_checkpoint || kind === 'open') return [];
   const out: PracticeKind[] = [];
-  if ((kind === 'chat' || kind === 'practice') && settings.dataset === EVERYDAY_CHAT) out.push('chat');
+  if ((kind === 'chat' || kind === 'practice') && EVERYDAY.sources.includes(settings.dataset ?? '')) out.push('chat');
   const readSums = [settings.source ?? []].flat().some((s) => ARITHMETIC_SOURCES.includes(s));
   if (readSums && (settings.keeps_sums ?? kind !== 'chat')) out.push('sums');
   return out;

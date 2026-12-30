@@ -3,6 +3,7 @@
 import random
 
 from aiw_engine.chat_tasks import SKILLS
+from aiw_engine.facts import FACTS
 from aiw_engine.practice import BOT_TEST, ChatTasks, Writer
 from aiw_engine.tokenizers import CharTokenizer
 from test_share import FAST, client, wait_status  # noqa: F401 (client is a fixture)
@@ -26,7 +27,7 @@ def bots(client, dataset="everyday-chat"):
 
 def test_the_questions_are_always_the_same_and_never_practised():
     tasks = ChatTasks(TOK)
-    assert list(tasks.bot_test) == list(SKILLS) and all(len(q) == BOT_TEST for q in tasks.bot_test.values())
+    assert list(tasks.bot_test) == [*SKILLS, "facts"] and all(len(q) == BOT_TEST for q in tasks.bot_test.values())
     asked = {s: [t.prompt for t in q] for s, q in tasks.bot_test.items()}
     assert asked == {s: [t.prompt for t in q] for s, q in ChatTasks(TOK).bot_test.items()}
     r = random.Random(0)
@@ -35,7 +36,7 @@ def test_the_questions_are_always_the_same_and_never_practised():
 
 
 def test_a_bot_gets_a_score_for_each_skill_and_keeps_it(client, monkeypatch):
-    base, chat = bots(client)
+    base, chat = bots(client, dataset="everyday-facts")
     before = client.get(f"/runs/{chat}/bot-test").json()
     assert before["questions"] == BOT_TEST and before["right"] == {} and "spelling" in before["skills"]
 
@@ -55,6 +56,18 @@ def test_a_bot_gets_a_score_for_each_skill_and_keeps_it(client, monkeypatch):
     run = client.app.state.store.get(chat)
     run.save_checkpoint(run.load_checkpoint())
     assert client.get(f"/runs/{chat}/bot-test").json()["right"] == {}
+
+
+def test_facts_are_asked_in_words_the_bot_has_not_read():
+    from aiw_engine import facts
+
+    read = {m["content"].lower().rstrip("?.!") for c in facts.conversations() for m in c if m["role"] == "user"}
+    asked = {t.prompt.split("\n")[0].removeprefix("User: ").lower().rstrip("?.!") for t in ChatTasks(TOK).bot_test["facts"]}
+    assert len(asked) == BOT_TEST and not asked & read
+    assert max(len(says) for *_, says in FACTS) < ChatTasks(TOK).max_test_answer
+    # A tokenizer that can't write the facts: the bot is not asked about them.
+    few = CharTokenizer.train("User: Assistant:\nplus minus is What 0123456789?.Hwmuch")
+    assert "facts" not in ChatTasks(few, notes=False).bot_test
 
 
 def test_only_bots_that_learned_these_skills_are_tested(client):
