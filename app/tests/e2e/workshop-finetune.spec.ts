@@ -49,7 +49,7 @@ test('fine-tune a model trained in step 4 on the built-in conversations', async 
   const preview = w.getByRole('region', { name: 'Conversation preview' });
   await expect(preview.locator('mark').first()).toBeVisible({ timeout: 30_000 });
   await expect(w.getByText('Only the highlighted words are trained.')).toBeVisible();
-  await expect(w.getByLabel('Name')).toHaveValue('Tiny on Tiny Shakespeare (chat)');
+  await expect(w.getByLabel('Name')).toHaveCount(0); // it stays the same model
   // The settings follow the chosen conversations.
   await expect(w.getByLabel('Fine-tuning steps')).toHaveValue('4500');
   await w.getByText('Advanced', { exact: true }).click();

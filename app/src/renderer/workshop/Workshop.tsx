@@ -76,7 +76,7 @@ function EngineLine({ launcher }: { launcher: LauncherModel }) {
   return <p className="engine-state">{engine === 'ready' && device ? `Connected to the engine (${device})` : ''}</p>;
 }
 
-type RunState = { id: string; status: string; kind?: string; has_checkpoint: boolean };
+type RunState = { id: string; status: string; kind?: string; has_checkpoint: boolean; model_id: string };
 
 export function Workshop({ launcher }: { launcher: LauncherModel }) {
   const [draft, setDraft] = useState<Draft>(initialDraft);
@@ -110,6 +110,7 @@ export function Workshop({ launcher }: { launcher: LauncherModel }) {
     looked.current = true;
     const running = runs.find((x) => x.status === 'running');
     if (!running) return;
+    setDraft((d) => (d.modelId ? d : { ...d, modelId: running.model_id }));
     if (running.kind === 'chat' || running.kind === 'open') {
       setDraft((d) => (d.finetuneRunId ? d : { ...d, finetuneRunId: running.id }));
     } else if (running.kind === 'practice') {

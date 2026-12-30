@@ -4,6 +4,7 @@ import { useRunsChanged } from './context';
 import { axisEnd } from './chart';
 import { LossChart, SERIES_COLORS, type ChartSeries } from './LossChart';
 import { NeuronAnim, isLearning } from './NeuronAnim';
+import type { PracticeKind } from './practice';
 import {
   formatDuration,
   liveFromDetail,
@@ -22,10 +23,11 @@ const SHOW_STEPS_EVERY_MS = 100;
 type Detail = RunDetail & {
   id: string;
   name: string;
+  model_name: string;
   kind?: string;
   /** The version this one grew out of (an upgrade). */
   grown_from?: string | null;
-  settings: RunDetail['settings'] & { train: { batch_size: number }; model?: { block_size: number } };
+  settings: RunDetail['settings'] & { train: { batch_size: number }; model?: { block_size: number }; tasks?: PracticeKind | null };
 };
 
 function statusText(s: Live['status']): string {
@@ -89,7 +91,7 @@ const Samples = memo(function Samples({ samples }: { samples: Live['samples'] })
 });
 
 /** The lines of the chart. They only change when a point was added, so the chart is not drawn for anything else. */
-function useSeries(live: Live | null, previous: Detail | null, practice: boolean): { series: ChartSeries[]; offset: number } {
+function useSeries(live: Live | null, previous: Detail | null, practice: PracticeKind | null): { series: ChartSeries[]; offset: number } {
   const { losses, evals, rewards, accuracy } = live ?? { losses: null, evals: null, rewards: null, accuracy: null };
   return useMemo(() => {
     if (!losses || !evals || !rewards || !accuracy) return { series: [], offset: 0 };
@@ -97,7 +99,7 @@ function useSeries(live: Live | null, previous: Detail | null, practice: boolean
       // Reward learning: the share of right answers, in percent.
       const series = [
         { name: 'Right while practising', color: SERIES_COLORS[0], points: rewards.map((p) => ({ x: p.step, y: 100 * p.value })) },
-        { name: 'Right on test sums', color: SERIES_COLORS[1], points: accuracy.map((p) => ({ x: p.step, y: 100 * p.value })) },
+        { name: practice === 'chat' ? 'Right on test tasks' : 'Right on test sums', color: SERIES_COLORS[1], points: accuracy.map((p) => ({ x: p.step, y: 100 * p.value })) },
       ];
       return { series, offset: 0 };
     }
@@ -251,7 +253,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
     }
   }
 
-  const practice = detail?.kind === 'practice';
+  const practice = detail?.kind === 'practice' ? (detail.settings.tasks ?? 'sums') : null;
   const { series, offset } = useSeries(live, previous, practice);
 
   if (loadError) return <p className="error-text">{loadError}</p>;
@@ -271,7 +273,7 @@ export function LiveRun({ runId, onNewRun }: { runId: string; onNewRun: (() => v
     <div className="run">
       <div className="run-head">
         <div>
-          <h3>{detail.name}</h3>
+          <h3>{detail.model_name}</h3>
           <p className={`run-status ${live.status}`}>{statusText(live.status)}</p>
         </div>
         {(live.status === 'running' || live.status === 'paused' || live.status === 'finished') && (

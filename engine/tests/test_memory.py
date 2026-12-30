@@ -128,6 +128,11 @@ def test_a_bot_remembers_and_forgets(client, tmp_path, monkeypatch):
     with zipfile.ZipFile(file) as z:
         assert "memory.json" not in z.namelist() and "Ann" not in json.dumps(json.loads(z.read("run.json")))
 
+    # Imported, it is a model of its own, not another step of this one.
+    copy = client.post("/runs/import", json={"path": str(file)}).json()
+    assert copy["model_id"] == copy["id"] and copy["in_use"] is True
+    assert client.get(f"/runs/{copy['id']}/memory").json() == {"available": True, "notes": []}
+
     r = client.post(f"{path}/forget", json={"text": "Your name is Ann."})
     assert r.status_code == 200 and r.json() == {"available": True, "notes": []}
     say(client, rid, "Who am I?")
@@ -139,3 +144,12 @@ def test_a_bot_that_never_saw_notes_has_no_memory(client):
     say(client, rid, "My name is Tom.")
     assert client.get(f"/runs/{rid}/memory").json() == {"available": False, "notes": []}
     assert client.get("/runs/nope/memory").status_code == 404
+
+
+def test_a_model_keeps_its_memory_when_it_goes_on_learning(client):
+    rid = bot(client)
+    say(client, rid, "My name is Tom.")
+    run = client.post(f"/runs/{rid}/practice", json={"name": "Bot", "tasks": "chat", "train": {"max_steps": 1, "batch_size": 1, **FAST}}).json()
+    assert client.get(f"/runs/{run['id']}/memory").json() == {"available": True, "notes": ["Your name is Tom."]}
+    client.post(f"/runs/{run['id']}/memory/forget", json={"text": "Your name is Tom."})
+    assert client.get(f"/runs/{rid}/memory").json()["notes"] == []

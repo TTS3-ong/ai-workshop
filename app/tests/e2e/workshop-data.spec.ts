@@ -65,7 +65,7 @@ test('several texts train one model: built-in ones and an own file', async () =>
   await w.getByRole('button', { name: 'Start training' }).click();
   await expect(w.getByText('Finished', { exact: true })).toBeVisible({ timeout: 90_000 });
   await steps.getByRole('button', { name: /Projects/ }).click();
-  await expect(w.getByRole('table', { name: 'Runs' }).getByText('Alice in Wonderland and 2 more', { exact: true })).toBeVisible();
+  await expect(w.getByRole('table', { name: 'Models' }).getByText('Alice in Wonderland and 2 more', { exact: true })).toBeVisible();
   await close();
 });
 

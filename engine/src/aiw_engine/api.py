@@ -44,7 +44,8 @@ from .grow import grow_state, growth_problem
 from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_datasets, load_text, prepare
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig, stream_tokens
-from .practice import TRIES, PracticeTrainer
+from .models import Models
+from .practice import CHAT_TRIES, TRIES, ChatTasks, PracticeTrainer, Sums
 from .openmodels import (
     OPEN_MODELS,
     OpenModelMissing,
@@ -192,6 +193,7 @@ class FinetuneBody(BaseModel):
 
 class PracticeBody(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    tasks: Literal["sums", "chat"] = "sums"
     train: TrainSpec = TrainSpec()
 
 
@@ -260,9 +262,15 @@ def _sums_read(source: str | list[str] | None) -> list[bool]:
 def _knows_sums(settings: dict) -> bool:
     """Whether a model can practise sums: it read them, and fine-tuning did not make it forget them."""
     kind = settings.get("kind", "pretrain")
-    if kind == "chat" and not settings.get("keeps_sums"):  # fine-tuned by an engine before 0.4.8, on conversations alone
+    # A chat model without this note was fine-tuned by an engine before 0.4.8, on conversations alone.
+    if not settings.get("keeps_sums", kind != "chat"):
         return False
     return kind != "open" and _worked_steps(settings.get("source")) is not None
+
+
+def _knows_chat_tasks(settings: dict) -> bool:
+    """Whether a model can practise chat tasks: it was fine-tuned on the conversations they come from."""
+    return settings.get("kind") in ("chat", "practice") and settings.get("dataset") == EVERYDAY
 
 
 def _fingerprint(source: str | list[str]) -> tuple:
@@ -648,9 +656,13 @@ def create_app(
         prepared[run.id] = (_fingerprint(body.source), ids)
         return run.summary()
 
-    def listed(run) -> dict:
-        """A run's summary plus what the Runs view shows about its size."""
+    memory_lock = threading.Lock()  # two chats with the same model side by side change the same notes
+
+    def listed(run, models: Models | None = None) -> dict:
+        """A run's summary plus what the app shows about its size and the model it belongs to."""
         s = run.summary()
+        models = models or Models(store)
+        model = models.id_of[run.id]
         preset = PRESETS.get(s["settings"].get("preset") or "")
         try:
             params = count_params(ModelConfig.from_dict(s["settings"]["model"]))
@@ -658,6 +670,7 @@ def create_app(
             params = None
         kind = s["settings"].get("kind", "pretrain")
         out = {**s, "kind": kind, "size_name": preset.name if preset else None, "params": params}
+        out |= {"model_id": model, "model_name": models.name(model), "in_use": models.in_use(model) == run.id}
         # Projects: a model trained on text is version 1 of its own project, unless it grew out of another one.
         pretrain = kind == "pretrain"
         out["project"] = s["settings"].get("project", run.id) if pretrain else None
@@ -677,7 +690,8 @@ def create_app(
 
     @app.get("/runs")
     def list_runs():
-        return json_safe([listed(r) for r in store.list()])  # a diverged run's loss can be NaN
+        models = Models(store)
+        return json_safe([listed(r, models) for r in models.runs])  # a diverged run's loss can be NaN
 
     @app.get("/runs/{run_id}")
     def run_detail(run_id: str):
@@ -757,9 +771,11 @@ def create_app(
                     model = GPT(cfg)
                     if parent is not None:  # start from the parent's weights; a resume loads this run's own
                         model.load_state_dict(parent.load_checkpoint()["model"])
+                    chat = s.get("tasks") == "chat"
+                    tasks = ChatTasks(tok, s.get("clean"), bool(s.get("memory"))) if chat else Sums(bool(_worked_steps(s["source"])), s.get("clean"))
                     trainer = PracticeTrainer(
-                        run, tc, tok, model, hw().device, steps=bool(_worked_steps(s["source"])),
-                        clean=s.get("clean"), ckpt_meta={"model_cfg": cfg.to_dict()},
+                        run, tc, tok, model, hw().device, tasks=tasks, tries=CHAT_TRIES if chat else TRIES,
+                        ckpt_meta={"model_cfg": cfg.to_dict()},
                     )
                 elif kind == "open":
                     model, _ = load_open_model(data_dir, key)
@@ -818,17 +834,42 @@ def create_app(
             raise ApiError(400, "This run has no trained model yet. Train it first.")
         return run
 
+    def not_training(run: Run) -> None:
+        if manager.busy() and manager.run_id == run.id and run.status != "running":
+            manager.thread.join(10)  # paused or finished, but the trainer thread is still finishing up
+        if manager.busy() and manager.run_id == run.id:
+            raise ApiError(409, "This run is training. Pause it first.")
+
     @app.post("/runs/{run_id}/delete")
     def delete_run(run_id: str):
-        """Delete a run with its model, curves and samples. Not while it is training."""
+        """Delete one run: a step of a model, with its weights, curves and samples. Not while it is training."""
         run = get_run(run_id)
-        if manager.busy() and manager.run_id == run_id and run.status != "running":
-            manager.thread.join(10)  # paused or finished, but the trainer thread is still finishing up
-        if manager.busy() and manager.run_id == run_id:
-            raise ApiError(409, "This run is training. Pause it first.")
+        not_training(run)
         model_cache.pop(run_id, None)
-        store.delete(run_id)
+        with memory_lock:
+            Models(store).delete(run)
         return {"deleted": run_id}
+
+    @app.post("/runs/{run_id}/delete-model")
+    def delete_model(run_id: str):
+        """Delete the whole model a run belongs to: all its steps and its memory."""
+        get_run(run_id)
+        models = Models(store)
+        members = models.members(models.id_of[run_id])
+        for run in members:
+            not_training(run)
+        with memory_lock:
+            for run in members:
+                model_cache.pop(run.id, None)
+                models.delete(run)
+        return {"deleted": [r.id for r in members]}
+
+    @app.post("/runs/{run_id}/use")
+    def use_run(run_id: str):
+        """Go back to this step of a model: Chat uses it, and the next step continues it."""
+        run = exportable(run_id)
+        Models(store).go_back(run)
+        return json_safe(listed(run))
 
     @app.post("/runs/{run_id}/export")
     def export_run(run_id: str, body: PathBody):
@@ -1043,7 +1084,8 @@ def create_app(
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
 
         project = ps.get("project", parent.id)
-        versions = [r["version"] for r in map(listed, store.list()) if r["project"] == project]
+        models = Models(store)
+        versions = [r["version"] for r in (listed(x, models) for x in models.runs) if r["project"] == project]
         run = store.create(
             body.name,
             {
@@ -1084,6 +1126,7 @@ def create_app(
             {
                 "kind": "chat",
                 "parent": parent.id,
+                "family": family(parent),
                 "dataset": body.dataset,
                 "source": ps.get("source"),
                 "keeps_sums": _knows_sums(ps),
@@ -1101,20 +1144,23 @@ def create_app(
 
     @app.post("/runs/{run_id}/practice")
     def practice(run_id: str, body: PracticeBody):
-        """Reward learning: a new run that practises sums, starting from a model trained on arithmetic."""
+        """Reward learning: a new run that practises sums or chat tasks, starting from a model that learned about them."""
         parent = get_run(run_id)
         ps = parent.settings
-        if not _knows_sums(ps):
+        chat = body.tasks == "chat"
+        if chat and not _knows_chat_tasks(ps):
+            raise ApiError(400, "Chat tasks work with models fine-tuned on Everyday chat and instructions.")
+        if not chat and not _knows_sums(ps):
             raise ApiError(400, "Reward learning works with models trained on an arithmetic dataset.")
         trained(parent)
         cfg = ModelConfig.from_dict(ps["model"])
         t = body.train.model_dump(exclude_none=True)
-        t.setdefault("learning_rate", 3e-6)
-        t.setdefault("batch_size", 8)
+        t.setdefault("learning_rate", 5e-5 if chat else 3e-6)
+        t.setdefault("batch_size", 48 if chat else 8)  # chat tasks differ a lot: it takes many to see what helps
         t.setdefault("max_steps", 200)
         t.setdefault("warmup_steps", min(10, t["max_steps"] // 10))
         tc = TrainConfig.from_dict(t)
-        fit = assess(cfg, hw(), tc.batch_size * TRIES, memory_fraction)
+        fit = assess(cfg, hw(), tc.batch_size * (CHAT_TRIES if chat else TRIES), memory_fraction)
         if fit.status == "too_big":
             raise ApiError(400, f"This model is too big for this machine: {fit.reason}.")
         run = store.create(
@@ -1122,7 +1168,11 @@ def create_app(
             {
                 "kind": "practice",
                 "parent": parent.id,
-                "source": ps["source"],
+                "family": family(parent),
+                "source": ps.get("source"),
+                "dataset": ps.get("dataset"),
+                "tasks": body.tasks,
+                "keeps_sums": _knows_sums(ps),
                 "memory": bool(ps.get("memory")),
                 "preset": ps.get("preset"),
                 "tokenizer": ps.get("tokenizer"),
@@ -1135,22 +1185,33 @@ def create_app(
         shutil.copyfile(parent.dir / "tokenizer.json", run.dir / "tokenizer.json")
         return listed(run)
 
-    memory_lock = threading.Lock()  # two chats with the same bot side by side change the same notes
+    def family(run: Run) -> str:
+        """The model a run belongs to."""
+        return Models(store).id_of[run.id]
 
     def remembered(run: Run) -> dict:
         has = bool(run.settings.get("memory"))
-        return {"available": has, "notes": [n["text"] for n in run.memory()] if has else []}
+        return {"available": has, "notes": [n["text"] for n in notes_of(run)] if has else []}
+
+    def notes_of(run: Run) -> list[dict]:
+        models = Models(store)
+        return models.notes(models.id_of[run.id])
+
+    def save_notes(run: Run, change: Callable[[list[dict]], list[dict]]) -> None:
+        with memory_lock:
+            models = Models(store)
+            model = models.id_of[run.id]
+            models.save_notes(model, change(models.notes(model)))
 
     @app.get("/runs/{run_id}/memory")
     def show_memory(run_id: str):
-        """What a bot remembers about the user. Only bots trained on conversations with notes can use them."""
+        """What a model remembers about the user, the same in all its steps. Only bots trained on conversations with notes can use them."""
         return remembered(get_run(run_id))
 
     @app.post("/runs/{run_id}/memory/forget")
     def forget(run_id: str, body: ForgetBody):
         run = get_run(run_id)
-        with memory_lock:
-            run.save_memory([n for n in run.memory() if n["text"] != body.text])
+        save_notes(run, lambda notes: [n for n in notes if n["text"] != body.text])
         return remembered(run)
 
     @app.post("/runs/{run_id}/chat")
@@ -1168,7 +1229,7 @@ def create_app(
             model, tok = load_for_generation(run, device)
             room = room_for_prompt(model.block_size, body.max_new_tokens)
             # What the message itself says is not a note yet, but what it corrects is no longer one.
-            known = [n for n in memory.updated(run.memory(), new) if n not in new] if run.settings.get("memory") else []
+            known = [n for n in memory.updated(notes_of(run), new) if n not in new] if run.settings.get("memory") else []
             notes = notes_for(known, message, tok, room, clean)
             history = recent(history, message, tok, room - len(tok.encode("".join(t for t, _ in render(notes)))))
             prompt = clean_for_chat(chat_prompt(notes + history, message), clean)
@@ -1178,8 +1239,7 @@ def create_app(
             generation_failed(exc)
             raise
         if new:
-            with memory_lock:
-                run.save_memory(memory.updated(run.memory(), new))
+            save_notes(run, lambda notes: memory.updated(notes, new))
         return {"reply": reply}
 
     @app.post("/runs/{run_id}/generate")

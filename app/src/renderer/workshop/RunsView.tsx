@@ -1,30 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { SharePathKind } from '../../shared/types';
 import { useEngine } from '../engine-cache';
-import { formatParams } from '../format';
-import { textNames } from './draft';
+import { formatParams, shortDate } from '../format';
+import { textNames, withNewModel } from './draft';
 import { useDraft, useGoTo, useRunsChanged } from './context';
 import { LossChart, SERIES_COLORS } from './LossChart';
+import { groupModels, openRun, pathText, pathTo, stepName, stepOf, type Model, type ModelRun } from './models';
 import { aiwFileName, importedMessage } from './share';
 import { StepFrame } from './StepFrame';
 import { ProjectCards, UpgradeDialog, type ProjectRun } from './Projects';
 import { groupProjects, type Project } from './project-list';
 
-interface RunRow {
-  id: string;
-  name: string;
+interface RunRow extends ModelRun {
   status: 'created' | 'running' | 'paused' | 'finished' | 'error';
   created_at: string;
-  has_checkpoint: boolean;
   size_name: string | null;
   params: number | null;
   kind?: 'pretrain' | 'chat' | 'practice' | 'open';
-  parent_name?: string | null;
   project?: string | null;
   version?: number | null;
   grown_from?: string | null;
   val_loss?: number | null;
   settings: {
+    parent?: string | null;
     source: string | string[];
     dataset?: string;
     tokenizer: { kind: 'char' | 'bpe'; vocab_size: number };
@@ -58,7 +56,11 @@ const learn = (
     </p>
     <p>Every training run is saved here with its settings, its loss curves and what it wrote along the way.</p>
     <p>
-      Comparing runs is how you find out how far your computer can go. Change <strong>one thing at a time</strong>, such as the model size, the
+      Below, every model has one row. Training, chat fine-tuning and reward learning all continue the same model. If one of them made it
+      worse, open its <strong>Steps</strong> and go back to an earlier one: Chat then uses that one, and the next step starts from it.
+    </p>
+    <p>
+      Comparing models is how you find out how far your computer can go. Change <strong>one thing at a time</strong>, such as the model size, the
       number of steps or the learning rate, and compare the validation loss: lower is better. If two things change at once, you can't tell which one
       made the difference.
     </p>
@@ -68,13 +70,6 @@ const learn = (
 function sizeOf(r: RunRow): string {
   if (r.size_name) return r.size_name;
   return r.params !== null ? `Custom (${formatParams(r.params)})` : 'Custom';
-}
-
-function typeOf(r: RunRow): string {
-  if (r.kind === 'open') return 'Open model, chat fine-tune';
-  if (r.kind === 'chat') return `Chat fine-tune of ${r.parent_name ?? 'a deleted run'}`;
-  if (r.kind === 'practice') return `Reward learning of ${r.parent_name ?? 'a deleted run'}`;
-  return 'Pretrained';
 }
 
 function tokenizerOf(r: RunRow): string {
@@ -93,10 +88,8 @@ function bestValidation(d: RunDetail): string {
   return vals.length ? Math.min(...vals).toFixed(3) : '—';
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
-}
+/** A run as it is named next to runs of other models: training is what a model is compared by. */
+const nameOf = (r: RunRow) => ((r.kind ?? 'pretrain') === 'pretrain' ? r.model_name : `${r.model_name} (${stepName(r)})`);
 
 function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => string }) {
   const [details, setDetails] = useState<RunDetail[] | null>(null);
@@ -118,7 +111,7 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
   const series = useMemo(
     () =>
       (details ?? []).map((d, i) => ({
-        name: d.name,
+        name: nameOf(d),
         color: SERIES_COLORS[i],
         points: d.metrics.map((m) => ({ x: m.step, y: m.val_loss ?? NaN })),
       })),
@@ -129,7 +122,7 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
   if (!details) return <p className="muted">Loading the runs…</p>;
 
   const rows: [string, (d: RunDetail) => string][] = [
-    ['Type', typeOf],
+    ['Step', stepName],
     ['Model size', sizeOf],
     ['Parameters', (d) => (d.params !== null ? formatParams(d.params) : '—')],
     ['Context length', (d) => (d.kind === 'open' ? '512' : String(d.settings.model?.block_size ?? '—'))],
@@ -156,7 +149,7 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
               </th>
               {details.map((d, i) => (
                 <th key={d.id} scope="col">
-                  <span className="swatch" style={{ background: SERIES_COLORS[i] }} aria-hidden="true" /> {d.name}
+                  <span className="swatch" style={{ background: SERIES_COLORS[i] }} aria-hidden="true" /> {nameOf(d)}
                 </th>
               ))}
             </tr>
@@ -178,7 +171,7 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
           const newest = d.samples[d.samples.length - 1];
           return (
             <div key={d.id} className="group">
-              <h3>{d.name}</h3>
+              <h3>{nameOf(d)}</h3>
               {newest ? (
                 <div className="paper sheet-of-text">
                   <span className="muted small">Step {newest.step.toLocaleString('en')}</span>
@@ -196,7 +189,7 @@ function Compare({ ids, dataName }: { ids: string[]; dataName: (r: RunRow) => st
 }
 
 export function RunsView() {
-  const [draft, setDraft] = useDraft();
+  const [, setDraft] = useDraft();
   const goTo = useGoTo();
   const { data, error } = useEngine<RunRow[]>('/runs', 'The runs could not be loaded.');
   const runs = data ?? (error === null ? null : []);
@@ -207,8 +200,10 @@ export function RunsView() {
 
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [sharing, setSharing] = useState(false);
-  /** The run whose Delete button was pressed and now waits for "Delete for good". */
+  /** The model (or the one step of it) whose Delete button was pressed and now waits for "Delete for good". */
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** The model whose steps are shown. */
+  const [unfolded, setUnfolded] = useState<string | null>(null);
   const [upgrading, setUpgrading] = useState<Project<ProjectRun> | null>(null);
   const runsChanged = useRunsChanged();
 
@@ -233,12 +228,12 @@ export function RunsView() {
   }
 
   const exportAiw = (r: RunRow) =>
-    share('save-aiw', aiwFileName(r.name), (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export`, { path }),
-      (_d, path) => `Saved ${r.name} to ${path}. Send this file to a friend: they open it with Import.`);
+    share('save-aiw', aiwFileName(r.model_name), (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export`, { path }),
+      (_d, path) => `Saved ${r.model_name} to ${path}. Send this file to a friend: they open it with Import.`);
 
   const exportHf = (r: RunRow) =>
     share('hf-folder', undefined, (path) => window.aiw.engineRequest('POST', `/runs/${r.id}/export-hf`, { path }),
-      (_d, path) => `Saved ${r.name} for Hugging Face in ${path}. Upload the files in that folder to a new model on huggingface.co.`);
+      (_d, path) => `Saved ${r.model_name} for Hugging Face in ${path}. Upload the files in that folder to a new model on huggingface.co.`);
 
   const importAiw = () =>
     share('open-aiw', undefined, (path) => window.aiw.engineRequest('POST', '/runs/import', { path }), (data) => {
@@ -246,18 +241,31 @@ export function RunsView() {
       return importedMessage(data as { name: string; needs_model: { key: string; name: string } | null });
     });
 
-  async function deleteRun(r: RunRow) {
+  /** Delete a whole model, or one step of it. */
+  async function remove(what: 'delete-model' | 'delete', r: RunRow, gone: RunRow[], label: string) {
     setConfirming(null);
     setNotice(null);
-    const res = await window.aiw.engineRequest('POST', `/runs/${r.id}/delete`);
+    const res = await window.aiw.engineRequest('POST', `/runs/${r.id}/${what}`);
     if (res.status !== 200) {
-      setNotice({ text: (res.data as { error?: string } | null)?.error ?? 'The run could not be deleted. Try again.', error: true });
+      setNotice({ text: (res.data as { error?: string } | null)?.error ?? 'It could not be deleted. Try again.', error: true });
       return;
     }
-    setNotice({ text: `Deleted ${r.name}.`, error: false });
-    setChecked((c) => c.filter((x) => x !== r.id));
-    setCompared((c) => (c && c.includes(r.id) ? null : c));
-    if (draft.activeRunId === r.id) setDraft({ ...draft, activeRunId: null });
+    setNotice({ text: `Deleted ${label}.`, error: false });
+    const isGone = (id: string | null) => gone.some((x) => x.id === id);
+    setChecked((c) => c.filter((x) => !isGone(x)));
+    setCompared((c) => (c && c.some(isGone) ? null : c));
+    const kept = (id: string | null) => (isGone(id) ? null : id);
+    setDraft((d) => ({ ...d, activeRunId: kept(d.activeRunId), finetuneRunId: kept(d.finetuneRunId), practiceRunId: kept(d.practiceRunId) }));
+    runsChanged();
+  }
+
+  async function goBack(m: Model<RunRow>, r: RunRow) {
+    setNotice(null);
+    const res = await window.aiw.engineRequest('POST', `/runs/${r.id}/use`);
+    if (res.status === 200) {
+      setNotice({ text: `${m.name} is back at this step: ${stepName(r)}, ${shortDate(r.created_at)}.`, error: false });
+      setDraft((d) => (d.modelId === m.id ? openRun(d, m, r) : d));
+    } else setNotice({ text: (res.data as { error?: string } | null)?.error ?? 'That did not work. Try again.', error: true });
     runsChanged();
   }
 
@@ -275,10 +283,40 @@ export function RunsView() {
     setChecked((c) => (on ? [...c, id] : c.filter((x) => x !== id)));
   }
 
-  function open(id: string) {
-    setDraft({ ...draft, activeRunId: id });
-    goTo('training');
+  function open(m: Model<RunRow>, r: RunRow) {
+    setDraft((d) => openRun(d, m, r));
+    goTo(stepOf(r));
   }
+
+  const models = groupModels(runs ?? []);
+  /** What a model learned from: the texts it read, and the conversations of its last chat fine-tuning. */
+  const dataOf = (path: RunRow[]) => {
+    const chat = path.filter((x) => x.kind === 'chat').at(-1);
+    return [...new Set([path[0], ...(chat ? [chat] : [])].map(dataName))].join('; ');
+  };
+  const tick = (r: RunRow, label: string) => (
+    <input
+      type="checkbox"
+      aria-label={`Select ${label}`}
+      checked={checked.includes(r.id)}
+      disabled={!checked.includes(r.id) && checked.length >= MAX_COMPARE}
+      onChange={(e) => toggle(r.id, e.target.checked)}
+    />
+  );
+  /** "Delete", which first asks. `key` tells the buttons of the page apart. */
+  const deleteButton = (key: string, label: string, act: () => Promise<void>) =>
+    confirming === key ? (
+      <>
+        <button className="danger" aria-label={`Delete ${label} for good`} onClick={() => void act()}>
+          Delete for good
+        </button>
+        <button onClick={() => setConfirming(null)}>Cancel</button>
+      </>
+    ) : (
+      <button aria-label={`Delete ${label}`} onClick={() => setConfirming(key)}>
+        Delete
+      </button>
+    );
 
   // Keep the list's order (newest first), so each run keeps its colour.
   const selected = runs ? runs.filter((r) => checked.includes(r.id)).map((r) => r.id) : [];
@@ -301,78 +339,106 @@ export function RunsView() {
       {runs === null ? (
         <p className="muted">Loading the runs…</p>
       ) : runs.length === 0 ? (
-        <p className="muted">No runs yet. Train a model in step 4 to see it here.</p>
+        <p className="muted">No models yet. Train one in step 4 to see it here.</p>
       ) : (
         <>
           <ProjectCards projects={groupProjects(runs)} onUpgrade={setUpgrading} />
-          <h3 className="section-title">All runs</h3>
+          <h3 className="section-title">Your models</h3>
           <div className="table-wrap">
-            <table className="runs-table" aria-label="Runs">
+            <table className="runs-table" aria-label="Models">
               <thead>
                 <tr>
                   <th scope="col">
                     <span className="visually-hidden">Select</span>
                   </th>
                   <th scope="col">Name</th>
-                  <th scope="col">Type</th>
+                  <th scope="col">Steps</th>
                   <th scope="col">Model size</th>
                   <th scope="col">Data</th>
                   <th scope="col">Tokenizer</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Created</th>
+                  <th scope="col">Changed</th>
                   <th scope="col">
                     <span className="visually-hidden">Open</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {runs.map((r) => {
-                  const on = checked.includes(r.id);
+                {models.map((m) => {
+                  // A step that is training right now is what the row is about; else the step in use.
+                  const r = m.runs.find((x) => x.status === 'running') ?? m.current;
+                  const path = pathTo(m, r);
                   return (
-                    <tr key={r.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${r.name}`}
-                          checked={on}
-                          disabled={!on && checked.length >= MAX_COMPARE}
-                          onChange={(e) => toggle(r.id, e.target.checked)}
-                        />
-                      </td>
-                      <td className="run-name">{r.name}</td>
-                      <td>{typeOf(r)}</td>
-                      <td>{sizeOf(r)}</td>
-                      <td>{dataName(r)}</td>
-                      <td>{tokenizerOf(r)}</td>
-                      <td>{STATUS[r.status] ?? r.status}</td>
-                      <td className="muted">{formatDate(r.created_at)}</td>
-                      <td className="run-buttons">
-                        <button onClick={() => open(r.id)}>Open</button>
-                        {r.has_checkpoint && r.status !== 'running' && (
-                          <>
-                            <button disabled={sharing} aria-label={`Export ${r.name}`} onClick={() => void exportAiw(r)}>
-                              Export
+                    <Fragment key={m.id}>
+                      <tr>
+                        <td>{tick(path[0], m.name)}</td>
+                        <td className="run-name">{m.name}</td>
+                        <td>
+                          {pathText(path)}
+                          {m.runs.length > 1 && (
+                            <button
+                              className="link steps-link"
+                              aria-expanded={unfolded === m.id}
+                              aria-label={`Steps of ${m.name}`}
+                              onClick={() => setUnfolded(unfolded === m.id ? null : m.id)}
+                            >
+                              {unfolded === m.id ? 'Hide steps' : `Steps (${m.runs.length})`}
                             </button>
-                            <button disabled={sharing} aria-label={`Export ${r.name} for Hugging Face`} onClick={() => void exportHf(r)}>
-                              Hugging Face
-                            </button>
-                          </>
-                        )}
-                        {r.status !== 'running' &&
-                          (confirming === r.id ? (
+                          )}
+                        </td>
+                        <td>{sizeOf(r)}</td>
+                        <td>{dataOf(path)}</td>
+                        <td>{tokenizerOf(r)}</td>
+                        <td>{STATUS[r.status] ?? r.status}</td>
+                        <td className="muted">{shortDate(r.created_at)}</td>
+                        <td className="run-buttons">
+                          <button onClick={() => open(m, r)}>Open</button>
+                          {r.has_checkpoint && r.status !== 'running' && (
                             <>
-                              <button className="danger" aria-label={`Delete ${r.name} for good`} onClick={() => void deleteRun(r)}>
-                                Delete for good
+                              <button disabled={sharing} aria-label={`Export ${m.name}`} onClick={() => void exportAiw(r)}>
+                                Export
                               </button>
-                              <button onClick={() => setConfirming(null)}>Cancel</button>
+                              <button disabled={sharing} aria-label={`Export ${m.name} for Hugging Face`} onClick={() => void exportHf(r)}>
+                                Hugging Face
+                              </button>
                             </>
-                          ) : (
-                            <button aria-label={`Delete ${r.name}`} onClick={() => setConfirming(r.id)}>
-                              Delete
-                            </button>
-                          ))}
-                      </td>
-                    </tr>
+                          )}
+                          {r.status !== 'running' && deleteButton(m.id, m.name, () => remove('delete-model', r, m.runs, m.name))}
+                        </td>
+                      </tr>
+                      {unfolded === m.id && m.runs.length > 1 && (
+                        <tr className="steps-row">
+                          <td />
+                          <td colSpan={8}>
+                            <ol className="steps" aria-label={`Steps of ${m.name}`}>
+                              {m.runs.map((x) => {
+                                const label = `${stepName(x)}, ${shortDate(x.created_at)}`;
+                                return (
+                                  <li key={x.id}>
+                                    {tick(x, `${m.name}: ${label}`)}
+                                    <span className="step-name">{stepName(x)}</span>
+                                    <span className="muted small">{x.kind === 'practice' ? '' : dataName(x)}</span>
+                                    <span className="muted small">{shortDate(x.created_at)}</span>
+                                    <span className="muted small">{x === m.current ? 'In use' : (STATUS[x.status] ?? x.status)}</span>
+                                    <span className="run-buttons">
+                                      {x !== m.current && x.has_checkpoint && x.status !== 'running' && (
+                                        <button aria-label={`Go back to ${label}`} onClick={() => void goBack(m, x)}>
+                                          Go back to this
+                                        </button>
+                                      )}
+                                      <button aria-label={`Open ${label}`} onClick={() => open(m, x)}>
+                                        Open
+                                      </button>
+                                      {x.status !== 'running' && deleteButton(x.id, label, () => remove('delete', x, [x], `this step of ${m.name}: ${label}`))}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -383,7 +449,7 @@ export function RunsView() {
               Compare selected
             </button>
             <span className="muted small">
-              {checked.length >= MAX_COMPARE ? `Up to ${MAX_COMPARE} runs can be compared at once.` : 'Tick two or more runs to compare them.'}
+              {checked.length >= MAX_COMPARE ? `Up to ${MAX_COMPARE} can be compared at once.` : 'Tick two or more models to compare how they trained.'}
             </span>
           </div>
           {compared && <Compare key={compared.join()} ids={compared} dataName={dataName} />}
@@ -396,7 +462,8 @@ export function RunsView() {
           onStarted={(id) => {
             setUpgrading(null);
             runsChanged();
-            open(id);
+            setDraft((d) => withNewModel(d, id));
+            goTo('training');
           }}
         />
       )}

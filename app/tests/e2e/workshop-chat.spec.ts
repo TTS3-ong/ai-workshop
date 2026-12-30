@@ -40,8 +40,8 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
   await w.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
   await w.getByRole('heading', { level: 2, name: 'Chat' }).waitFor();
   const bot = w.getByLabel('Bot', { exact: true });
-  await expect(bot).toHaveValue(ids.chat);
-  await expect(bot.locator('option:checked')).toHaveText('Chatty Tiny — chat fine-tuned');
+  await expect(bot).toHaveValue(ids.base); // one model, called what it was called in training
+  await expect(bot.locator('option')).toHaveText(['Plain Tiny — chat fine-tuned']);
 
   // While a bot is answering, switching bots or starting over would mix its late reply into another conversation.
   await w.evaluate(() => {
@@ -65,7 +65,7 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
   await expect(w.getByLabel('Bot', { exact: true })).toBeEnabled();
 
   await w.getByLabel('Compare with another bot').check();
-  await w.getByLabel('Second bot').selectOption(ids.base);
+  await expect(w.getByLabel('Second bot')).toHaveValue(ids.base); // what it was before fine-tuning
   await w.getByLabel('Message').fill('Who are you?');
   await w.getByRole('button', { name: 'Send' }).click();
   const convs = w.getByRole('list', { name: 'Conversation' });
@@ -94,7 +94,7 @@ test('a bot remembers facts about the user in a new conversation, until told to 
   await nav.getByRole('button', { name: /^Projects/ }).click();
   await nav.getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
   const bot = w.getByLabel('Bot', { exact: true });
-  await expect(bot.locator('option:checked')).toHaveText('Remembering Tiny — chat fine-tuned');
+  await expect(bot.locator('option')).toHaveText(['Plain Tiny — chat fine-tuned']);
   const memory = w.getByRole('region', { name: 'Memory' });
   await expect(memory).toContainText('Nothing yet');
 
@@ -107,8 +107,8 @@ test('a bot remembers facts about the user in a new conversation, until told to 
   await memory.getByRole('button', { name: 'Forget: You like pizza.' }).click();
   await expect(memory.getByRole('listitem')).toHaveText([/Your name is Tom\./]);
 
-  // The other bots know nothing about it.
-  await bot.selectOption({ label: 'Chatty Tiny — chat fine-tuned' });
-  await expect(memory).toContainText('This bot has no memory');
+  // It is the same memory in Chat's comparison with an earlier step.
+  await w.getByLabel('Compare with another bot').check();
+  await expect(w.getByRole('region', { name: /Memory/ })).toHaveCount(1);
   await close();
 });

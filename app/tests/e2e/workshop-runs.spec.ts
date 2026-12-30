@@ -34,7 +34,7 @@ test('runs are listed, compared and opened', async () => {
   await trainedRun(w, 'Fast learner', 0.001);
 
   await w.getByRole('button', { name: /^Projects/ }).click();
-  const rows = w.getByRole('table', { name: 'Runs' }).getByRole('row');
+  const rows = w.getByRole('table', { name: 'Models' }).getByRole('row');
   await expect(rows.filter({ hasText: 'Slow learner' })).toHaveCount(1, { timeout: 10_000 });
   await expect(rows.filter({ hasText: 'Fast learner' })).toHaveCount(1);
   // Newest first.
@@ -59,48 +59,81 @@ test('runs are listed, compared and opened', async () => {
   await close();
 });
 
-test('with no runs the list says how to make one', async () => {
+test('with no models the list says how to make one', async () => {
   const { workshop: w, close } = await openWorkshop();
   await w.getByRole('button', { name: /^Projects/ }).click();
-  await expect(w.getByText('No runs yet. Train a model in step 4 to see it here.')).toBeVisible({ timeout: 10_000 });
+  await expect(w.getByText('No models yet. Train one in step 4 to see it here.')).toBeVisible({ timeout: 10_000 });
   await close();
 });
 
-test('a chat fine-tune shows its type and its conversation set', async () => {
+test('one model goes through its steps, and can go back to an earlier one', async () => {
   const { workshop: w, close } = await openWorkshop();
-  const parent = await trainedRun(w, 'Base model', 0.001);
-  await w.evaluate(async (parent) => {
+  const base = await trainedRun(w, 'My model', 0.001);
+  await w.evaluate(async (base) => {
     const aiw = (window as unknown as { aiw: { engineRequest: (m: string, p: string, b?: unknown) => Promise<{ status: number; data: any }> } }).aiw;
-    const r = await aiw.engineRequest('POST', `/runs/${parent}/finetune`, {
-      name: 'Chat model', dataset: 'chat-basics', train: { max_steps: 10, batch_size: 8, eval_every: 5, sample_every: 5, checkpoint_every: 10 },
+    // Named the way older versions of the app did it.
+    const r = await aiw.engineRequest('POST', `/runs/${base}/finetune`, {
+      name: 'My model (chat)', dataset: 'chat-basics', train: { max_steps: 10, batch_size: 8, eval_every: 5, sample_every: 5, checkpoint_every: 10 },
     });
-    if (r.status !== 200) throw new Error(JSON.stringify(r.data));
-  }, parent);
+    await aiw.engineRequest('POST', `/runs/${r.data.id}/start`);
+    while ((await aiw.engineRequest('GET', `/runs/${r.data.id}`)).data.status !== 'finished') await new Promise((res) => setTimeout(res, 200));
+  }, base);
 
-  await w.getByRole('button', { name: /^Projects/ }).click();
-  const runs = w.getByRole('table', { name: 'Runs' });
-  await expect(runs.getByRole('columnheader', { name: 'Type' })).toBeVisible({ timeout: 10_000 });
-  const chatRow = runs.getByRole('row').filter({ hasText: 'Chat model' });
-  await expect(chatRow).toContainText('Chat fine-tune of Base model');
-  await expect(chatRow).toContainText('Chat basics');
-  await expect(runs.getByRole('row').filter({ has: w.getByRole('cell', { name: 'Base model', exact: true }) })).toContainText('Pretrained');
+  const nav = w.getByRole('navigation', { name: 'Steps' });
+  await nav.getByRole('button', { name: /^Projects/ }).click();
+  const models = w.getByRole('table', { name: 'Models' });
+  const row = models.getByRole('row').filter({ has: w.getByRole('cell', { name: 'My model', exact: true }) });
+  await expect(row).toHaveCount(1, { timeout: 10_000 });
+  await expect(row).toContainText('Trained → Chat');
+  await expect(row).toContainText('Tiny Shakespeare; Chat basics');
+  await expect(models).not.toContainText('(chat)');
 
-  await w.getByRole('checkbox', { name: 'Select Base model' }).check();
-  await w.getByRole('checkbox', { name: 'Select Chat model' }).check();
+  // Chat and the other steps offer one model; Chat can compare it with what it was before.
+  await nav.getByRole('button', { name: /^7 Chat\b/ }).click();
+  const bot = w.getByLabel('Bot', { exact: true });
+  await expect(bot.locator('option')).toHaveText(['My model — chat fine-tuned']);
+  await w.getByLabel('Compare with another bot').check();
+  await expect(w.getByLabel('Second bot').locator('option:checked')).toContainText('Earlier step: Training — My model');
+
+  await nav.getByRole('button', { name: /^Projects/ }).click();
+  await row.getByRole('button', { name: 'Steps of My model' }).click();
+  const steps = models.getByRole('list', { name: 'Steps of My model' }).getByRole('listitem');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.nth(0)).toContainText('In use');
+
+  // Both steps can be compared.
+  await steps.nth(0).getByRole('checkbox').check();
+  await steps.nth(1).getByRole('checkbox').check();
   await w.getByRole('button', { name: 'Compare selected' }).click();
-  const typeRow = w.getByRole('table', { name: 'Compared runs' }).getByRole('row').filter({ has: w.getByRole('rowheader', { name: 'Type' }) });
-  await expect(typeRow).toContainText('Pretrained', { timeout: 10_000 });
-  await expect(typeRow).toContainText('Chat fine-tune of Base model');
+  const stepRow = w.getByRole('table', { name: 'Compared runs' }).getByRole('row').filter({ has: w.getByRole('rowheader', { name: 'Step', exact: true }) });
+  await expect(stepRow).toContainText('Chat fine-tuning', { timeout: 10_000 });
+  await expect(stepRow).toContainText('Training');
+
+  await steps.nth(1).getByRole('button', { name: /^Go back to Training/ }).click();
+  await expect(w.getByRole('status')).toContainText('My model is back at this step: Training');
+  await expect(steps.nth(1)).toContainText('In use');
+  await expect(row.getByRole('cell').nth(2)).not.toContainText('→');
+  await nav.getByRole('button', { name: /^7 Chat\b/ }).click();
+  await expect(bot.locator('option')).toHaveText(['My model — not fine-tuned']);
+
+  // Deleting one step leaves the model.
+  await nav.getByRole('button', { name: /^Projects/ }).click();
+  await row.getByRole('button', { name: 'Steps of My model' }).click();
+  await steps.nth(0).getByRole('button', { name: /^Delete Chat fine-tuning/ }).click();
+  await steps.nth(0).getByRole('button', { name: /for good$/ }).click();
+  await expect(w.getByRole('status')).toContainText('Deleted this step of My model');
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole('button', { name: 'Steps of My model' })).toHaveCount(0);
   await close();
 });
 
-test('a run is deleted only after confirming', async () => {
+test('a model is deleted only after confirming', async () => {
   const { workshop: w, close } = await openWorkshop();
   await trainedRun(w, 'Keep me', 0.0003);
   await trainedRun(w, 'Old run', 0.0003);
 
   await w.getByRole('button', { name: /^Projects/ }).click();
-  const rows = w.getByRole('table', { name: 'Runs' }).getByRole('row');
+  const rows = w.getByRole('table', { name: 'Models' }).getByRole('row');
   await expect(rows.filter({ hasText: 'Old run' })).toHaveCount(1, { timeout: 10_000 });
 
   await w.getByRole('button', { name: 'Delete Old run', exact: true }).click();

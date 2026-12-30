@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { reload, useEngine } from '../engine-cache';
+import { shortDate } from '../format';
 import { useDraft } from './context';
 import type { RunRow } from './FinetuneStep';
 import { errorOf } from './LiveRun';
 import { Memory, memoryPath } from './Memory';
+import { groupModels, stepName, type Model } from './models';
 import { StepFrame } from './StepFrame';
 
 type Message = { role: 'user' | 'assistant'; content: string };
@@ -25,39 +27,42 @@ const learn = (
     <p>
       The <strong>memory</strong> helps with that. When you tell a bot something about you, like "My name is Tom" or "Remember that I have a
       test on Monday", the app saves it as a short note. Before each reply, the notes that fit your message best are written in front of the
-      conversation, up to five, and the bot learned in fine-tuning to use them. So it still knows them in a new conversation. Every bot has
-      notes of its own. They stay on this computer, and are left out when you share the model.
+      conversation, up to five, and the bot learned in fine-tuning to use them. So it still knows them in a new conversation, and after more
+      training. Every model has notes of its own. They stay on this computer, and are left out when you share the model.
     </p>
     <p>
       Small models make things up. A reply can sound sure and still be wrong, and replies are shown exactly as the model wrote them.
     </p>
     <p>
-      Try a model that was not fine-tuned, too: it has never seen a conversation, so it doesn't answer in turns. Compare it with its
-      fine-tuned version side by side.
+      Try a model that was not fine-tuned, too: it has never seen a conversation, so it doesn't answer in turns. You can also
+      compare your bot with one of its own earlier steps, to see what the last one changed.
     </p>
   </>
 );
 
+const NOT_TUNED = 'not fine-tuned';
+
 export function botType(run: RunRow): string {
   if (run.kind === 'chat') return 'chat fine-tuned';
+  if (run.kind === 'practice' && run.settings.dataset) return 'chat fine-tuned, practised';
   if (run.kind === 'open') return 'open model, chat fine-tuned';
-  return 'not fine-tuned';
+  return NOT_TUNED;
 }
 
-function defaultBot(runs: RunRow[], preferred: string | null): string {
-  if (preferred && runs.some((r) => r.id === preferred)) return preferred;
-  return (runs.find((r) => r.kind === 'chat' || r.kind === 'open') ?? runs[0])?.id ?? '';
+/** The model the steps work on; before one was chosen, the newest that learned to chat. */
+function defaultBot(models: Model<RunRow>[], modelId: string | null): Model<RunRow> | undefined {
+  return models.find((m) => m.id === modelId) ?? models.find((m) => botType(m.current) !== NOT_TUNED) ?? models[0];
 }
 
 function BotSelect({
   label,
-  runs,
+  bots,
   value,
   disabled,
   onChange,
 }: {
   label: string;
-  runs: RunRow[];
+  bots: { id: string; label: string }[];
   value: string;
   disabled: boolean;
   onChange: (id: string) => void;
@@ -66,9 +71,9 @@ function BotSelect({
     <label className="field">
       <span>{label}</span>
       <select className="wide" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-        {runs.map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.name} — {botType(r)}
+        {bots.map((b) => (
+          <option key={b.id} value={b.id}>
+            {b.label}
           </option>
         ))}
       </select>
@@ -111,12 +116,22 @@ function Conversation({ title, column }: { title: string | null; column: Column 
 export function ChatStep() {
   const [draft, setDraft] = useDraft();
   const answer = useEngine<RunRow[]>('/runs', '');
-  const runs = answer.error !== null ? [] : (answer.data?.filter((x) => x.has_checkpoint) ?? null);
-  /** The bots picked here; until then the newest fine-tuned one, and any other to compare it with. */
-  const [picked, setPicked] = useState<[string | null, string | null]>([null, null]);
-  const valid = (id: string | null) => (runs?.some((r) => r.id === id) ? id : null);
-  const first = valid(picked[0]) ?? defaultBot(runs ?? [], draft.finetuneRunId);
-  const second = valid(picked[1]) ?? runs?.find((x) => x.id !== first)?.id ?? first;
+  const models = answer.error !== null ? [] : answer.data && groupModels(answer.data).filter((m) => m.current.has_checkpoint);
+  const model = defaultBot(models ?? [], draft.modelId);
+  const first = model?.current.id ?? '';
+  /** To compare with: every model, and the earlier steps of each. At first what the model was before its last step. */
+  const others = (models ?? []).flatMap((m) =>
+    m.runs
+      .filter((r) => r.has_checkpoint)
+      .map((r) => ({
+        id: r.id,
+        modelId: m.id,
+        name: r === m.current ? m.name : `${m.name} (earlier: ${stepName(r)})`,
+        label: r === m.current ? `${m.name} — ${botType(r)}` : `Earlier step: ${stepName(r)} — ${m.name}, ${shortDate(r.created_at)}`,
+      })),
+  );
+  const [picked, setPicked] = useState<string | null>(null);
+  const second = others.find((b) => b.id === picked) ?? others.find((b) => b.id === model?.current.settings.parent) ?? others.find((b) => b.id !== first) ?? others[0];
   const [compare, setCompare] = useState(false);
   const [columns, setColumns] = useState<[Column, Column]>([emptyColumn, emptyColumn]);
   const [text, setText] = useState('');
@@ -155,7 +170,7 @@ export function ChatStep() {
     if (!canSend) return;
     const message: Message = { role: 'user', content: text.trim() };
     setText('');
-    const bots: [0 | 1, string][] = compare ? [[0, first], [1, second]] : [[0, first]];
+    const bots: [0 | 1, string][] = compare ? [[0, first], [1, second.id]] : [[0, first]];
     for (const [i, runId] of bots) {
       const history = [...columns[i].messages, message];
       setColumn(i, () => ({ messages: history, thinking: true, error: null }));
@@ -170,13 +185,11 @@ export function ChatStep() {
     }
   }
 
-  const nameOf = (id: string) => runs?.find((r) => r.id === id)?.name ?? null;
-
   return (
     <StepFrame title="Chat" learn={learn}>
-      {runs === null ? (
+      {models === null ? (
         <p className="muted">Loading your bots…</p>
-      ) : runs.length === 0 ? (
+      ) : !model ? (
         <p className="muted">Train or fine-tune a model first.</p>
       ) : (
         <div className="split chat-split">
@@ -184,12 +197,13 @@ export function ChatStep() {
             <section className="group">
               <BotSelect
                 label="Bot"
-                runs={runs}
-                value={first}
+                bots={models.map((m) => ({ id: m.id, label: `${m.name} — ${botType(m.current)}` }))}
+                value={model.id}
                 disabled={waiting}
                 onChange={(id) => {
                   // Switching the first bot leaves the second where it is.
-                  setPicked([id, second]);
+                  if (compare) setPicked(second.id);
+                  setDraft((d) => ({ ...d, modelId: id }));
                   setColumn(0, () => emptyColumn);
                 }}
               />
@@ -200,19 +214,19 @@ export function ChatStep() {
               {compare && (
                 <BotSelect
                   label="Second bot"
-                  runs={runs}
-                  value={second}
+                  bots={others}
+                  value={second.id}
                   disabled={waiting}
                   onChange={(id) => {
-                    setPicked([first, id]);
+                    setPicked(id);
                     setColumn(1, () => emptyColumn);
                   }}
                 />
               )}
               <p className="muted small">Small models make things up, and a model that was not fine-tuned does not answer in turns.</p>
             </section>
-            <Memory runId={first} title={compare ? `Memory of ${nameOf(first)}` : 'Memory'} />
-            {compare && second !== first && <Memory runId={second} title={`Memory of ${nameOf(second)}`} />}
+            <Memory runId={first} title={compare && second.modelId !== model.id ? `Memory of ${model.name}` : 'Memory'} />
+            {compare && second.modelId !== model.id && <Memory runId={second.id} title={`Memory of ${second.name}`} />}
             <details className="group advanced">
               <summary>Settings</summary>
               <label className="field">
@@ -247,8 +261,8 @@ export function ChatStep() {
 
           <div className={`chat ${compare ? 'two' : ''}`}>
             <div className="chat-columns">
-              <Conversation title={compare ? nameOf(first) : null} column={columns[0]} />
-              {compare && <Conversation title={nameOf(second)} column={columns[1]} />}
+              <Conversation title={compare ? model.name : null} column={columns[0]} />
+              {compare && <Conversation title={second.name} column={columns[1]} />}
             </div>
             <label className="field stacked">
               <span>Message</span>
