@@ -45,7 +45,7 @@ from .data import BUILTIN_DATASETS, CleanOptions, DataError, clean_text, list_da
 from .hardware import HardwareInfo, probe
 from .model import GPT, ModelConfig, stream_tokens
 from .models import Models
-from .practice import CHAT_TRIES, TRIES, ChatTasks, PracticeTrainer, Sums, rows_that_fit
+from .practice import BOT_TEST, CHAT_TRIES, TRIES, ChatTasks, PracticeTrainer, Sums, Writer, rows_that_fit, written_at_once
 from .openmodels import (
     OPEN_MODELS,
     OpenModelMissing,
@@ -206,6 +206,10 @@ class ChatPreviewBody(BaseModel):
 class MessageBody(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=10_000)
+
+
+class BotTestBody(BaseModel):
+    skill: str = Field(min_length=1, max_length=100)
 
 
 class ForgetBody(BaseModel):
@@ -656,6 +660,7 @@ def create_app(
         prepared[run.id] = (_fingerprint(body.source), ids)
         return run.summary()
 
+    bot_test_lock = threading.Lock()  # one skill at a time: each adds its score to the same file
     memory_lock = threading.Lock()  # two chats with the same model side by side change the same notes
 
     def listed(run, models: Models | None = None) -> dict:
@@ -1242,6 +1247,49 @@ def create_app(
         if new:
             save_notes(run, lambda notes: memory.updated(notes, new))
         return {"reply": reply}
+
+    def bot_test_of(run: Run) -> tuple[Tokenizer, ChatTasks | None]:
+        """The questions a bot can be asked: the kinds from the conversations it was fine-tuned on."""
+        tok = load_tokenizer(run.dir / "tokenizer.json")
+        if not _knows_chat_tasks(run.settings) or not run.checkpoint_path.exists():
+            return tok, None
+        try:
+            return tok, ChatTasks(tok, run.settings.get("clean"), bool(run.settings.get("memory")))
+        except ValueError:
+            return tok, None
+
+    def tested(run: Run, tasks: ChatTasks | None) -> dict:
+        return {"skills": tasks.skills if tasks else [], "questions": BOT_TEST, "right": run.bot_test() if tasks else {}}
+
+    @app.get("/runs/{run_id}/bot-test")
+    def show_bot_test(run_id: str):
+        """The skills a bot can be tested on, and its scores so far. No skills: the test does not suit this model."""
+        run = get_run(run_id)
+        return tested(run, bot_test_of(run)[1])
+
+    @app.post("/runs/{run_id}/bot-test")
+    def test_bot(run_id: str, body: BotTestBody):
+        """Ask a bot all the questions of one skill and keep its score."""
+        run = get_run(run_id)
+        tok, tasks = bot_test_of(run)
+        if tasks is None:
+            raise ApiError(400, "The test works with models fine-tuned on Everyday chat and instructions.")
+        questions = tasks.bot_test.get(body.skill)
+        if questions is None:
+            raise ApiError(400, "This bot can't be tested on that.")
+        with bot_test_lock:
+            device = "cpu" if manager.busy() else hw().device
+            try:
+                mark = run.checkpoint_mark()
+                model, _ = load_for_generation(run, device)
+                rows, _ = rows_that_fit(model.cfg, hw(), len(questions), memory_fraction)
+                writer = Writer(model, tok, tasks.max_answer, device, at_once=written_at_once(rows))
+                right = sum(writer.right(a, t) for a, t in zip(writer.test(questions), questions))
+            except Exception as exc:
+                generation_failed(exc)
+                raise
+            run.save_bot_test({**run.bot_test(), body.skill: right}, mark)
+        return tested(run, tasks)
 
     @app.post("/runs/{run_id}/generate")
     def generate(run_id: str, body: GenerateBody):

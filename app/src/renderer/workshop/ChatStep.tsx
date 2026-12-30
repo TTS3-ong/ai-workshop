@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { reload, useEngine } from '../engine-cache';
 import { shortDate } from '../format';
+import { BotTest } from './BotTest';
 import { useDraft } from './context';
 import type { RunRow } from './FinetuneStep';
 import { errorOf } from './LiveRun';
@@ -36,6 +37,12 @@ const learn = (
     <p>
       Try a model that was not fine-tuned, too: it has never seen a conversation, so it doesn't answer in turns. You can also
       compare your bot with one of its own earlier steps, to see what the last one changed.
+    </p>
+    <p>
+      The <strong>test</strong> asks a bot fine-tuned on Everyday chat and instructions 50 small questions for each skill, like spelling or
+      counting. Only the whole right answer counts. Every bot gets the same questions, and reward learning never practises them, so the
+      scores show whether a bigger model or more training paid off. In the test a bot always gives its most likely answer; in the chat it
+      picks a little at random, so there it can get a few more wrong.
     </p>
   </>
 );
@@ -227,6 +234,7 @@ export function ChatStep() {
             </section>
             <Memory runId={first} title={compare && second.modelId !== model.id ? `Memory of ${model.name}` : 'Memory'} />
             {compare && second.modelId !== model.id && <Memory runId={second.id} title={`Memory of ${second.name}`} />}
+            <BotTest key={`${first} ${compare ? second.id : ''}`} first={first} second={compare && second.id !== first ? second.id : null} />
             <details className="group advanced">
               <summary>Settings</summary>
               <label className="field">

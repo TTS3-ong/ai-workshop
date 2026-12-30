@@ -30,6 +30,21 @@ async function twoBots(w: Page): Promise<{ base: string; chat: string }> {
   });
 }
 
+/** Fine-tune a model on the everyday conversations, 10 steps, and open Chat with it. */
+async function everydayBot(w: Page, base: string): Promise<void> {
+  await w.evaluate(async (parent) => {
+    const aiw = (window as unknown as { aiw: Aiw }).aiw;
+    const run = await aiw.engineRequest('POST', `/runs/${parent}/finetune`, {
+      name: 'Remembering Tiny', dataset: 'everyday-chat', train: { max_steps: 10, batch_size: 8, eval_every: 10, sample_every: 10, checkpoint_every: 10 },
+    });
+    await aiw.engineRequest('POST', `/runs/${run.data.id}/start`);
+    while ((await aiw.engineRequest('GET', `/runs/${run.data.id}`)).data.status !== 'finished') await new Promise((r) => setTimeout(r, 300));
+  }, base);
+  const nav = w.getByRole('navigation', { name: 'Steps' });
+  await nav.getByRole('button', { name: /^Projects/ }).click();
+  await nav.getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
+}
+
 const replies = (conv: ReturnType<Page['getByRole']>) => conv.locator('li.bot');
 
 test('chat with a fine-tuned bot, then compare it with the model it came from', async () => {
@@ -82,17 +97,7 @@ test('chat with a fine-tuned bot, then compare it with the model it came from', 
 test('a bot remembers facts about the user in a new conversation, until told to forget them', async () => {
   const { workshop: w, close } = await openWorkshop();
   const { base } = await twoBots(w);
-  await w.evaluate(async (parent) => {
-    const aiw = (window as unknown as { aiw: Aiw }).aiw;
-    const run = await aiw.engineRequest('POST', `/runs/${parent}/finetune`, {
-      name: 'Remembering Tiny', dataset: 'everyday-chat', train: { max_steps: 10, batch_size: 8, eval_every: 10, sample_every: 10, checkpoint_every: 10 },
-    });
-    await aiw.engineRequest('POST', `/runs/${run.data.id}/start`);
-    while ((await aiw.engineRequest('GET', `/runs/${run.data.id}`)).data.status !== 'finished') await new Promise((r) => setTimeout(r, 300));
-  }, base);
-  const nav = w.getByRole('navigation', { name: 'Steps' });
-  await nav.getByRole('button', { name: /^Projects/ }).click();
-  await nav.getByRole('button', { name: /^7 Chat\b/ }).click({ timeout: 30_000 });
+  await everydayBot(w, base);
   const bot = w.getByLabel('Bot', { exact: true });
   await expect(bot.locator('option')).toHaveText(['Plain Tiny — chat fine-tuned']);
   const memory = w.getByRole('region', { name: 'Memory' });
@@ -110,5 +115,30 @@ test('a bot remembers facts about the user in a new conversation, until told to 
   // It is the same memory in Chat's comparison with an earlier step.
   await w.getByLabel('Compare with another bot').check();
   await expect(w.getByRole('region', { name: /Memory/ })).toHaveCount(1);
+  await close();
+});
+
+test('a bot gets a score for each skill, next to the bot it is compared with', async () => {
+  const { workshop: w, close } = await openWorkshop();
+  const { base, chat } = await twoBots(w);
+  await everydayBot(w, base);
+  const panel = w.getByRole('region', { name: 'Test' });
+  await expect(panel).toContainText('Asks 50 questions for each skill');
+  await panel.getByRole('button', { name: 'Test this bot' }).click();
+  const scores = panel.getByRole('table', { name: 'Right answers' });
+  await expect(scores.getByRole('row', { name: /^All together \d+ of \d+$/ })).toBeVisible({ timeout: 120_000 });
+  await expect(scores.getByRole('row', { name: /^Spelling \d+ of 50$/ })).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(0); // the same questions would only give the same score
+
+  // The score is kept. A bot fine-tuned on other conversations has none.
+  const nav = w.getByRole('navigation', { name: 'Steps' });
+  await nav.getByRole('button', { name: /^Projects/ }).click();
+  await nav.getByRole('button', { name: /^7 Chat\b/ }).click();
+  await expect(scores.getByRole('row', { name: /^All together \d+ of \d+$/ })).toBeVisible();
+  await w.getByLabel('Compare with another bot').check();
+  await w.getByLabel('Second bot').selectOption(chat);
+  await expect(scores.getByRole('columnheader')).toHaveText(['Right of 50', 'Bot', 'Second bot']);
+  await expect(scores.getByRole('row', { name: /^Spelling \d+ –$/ })).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(0);
   await close();
 });
