@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
             settings.javaScriptEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            webViewClient = OwnPageOnly(this@MainActivity)
+            webViewClient = OwnPageOnly(this@MainActivity, onGone = ::recreate)
             addJavascriptInterface(Bridge(), "AiwNative")
             loadUrl(PAGE)
         }
@@ -84,9 +85,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        web.destroy() // first: the page must not ask for anything once the threads are gone
         closeStreams()
         work.shutdown()
-        web.destroy()
         super.onDestroy()
     }
 
@@ -166,7 +167,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /** Serves the page from the app's assets. Nothing else is ever loaded. */
-private class OwnPageOnly(context: Context) : WebViewClient() {
+private class OwnPageOnly(context: Context, private val onGone: () -> Unit) : WebViewClient() {
     private val assets = WebViewAssetLoader.Builder()
         .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(context))
         .build()
@@ -175,4 +176,10 @@ private class OwnPageOnly(context: Context) : WebViewClient() {
         assets.shouldInterceptRequest(request.url)
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
+
+    /** Android may end the page's process while the app is in the background, to free memory: start the page again. */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onGone()
+        return true
+    }
 }

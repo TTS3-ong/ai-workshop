@@ -20,11 +20,12 @@ function setup(file = join(mkdtempSync(join(tmpdir(), 'aiw-phone-')), 'phone.jso
   const changes: PhoneChange[] = [];
   const states: PhoneAccessState[] = [];
   const subs = new Map<number, { runId: string; send: (e: unknown) => void }>();
-  const engine = { ready: true };
+  const engine = { ready: true, starting: false };
   let next = 1;
   const phone = createPhoneAccess({
-    file, port, computerName: 'Desk',
+    file, port, computerName: 'Desk', patienceMs: 300,
     request: async (method, path) => {
+      if (engine.starting) return new Promise(() => {}); // waits until the engine is ready
       if (!engine.ready) return { status: 503, data: { error: 'Engine is not running.' } };
       asked.push(`${method} ${path}`);
       if (path === '/runs/busy/start') return { status: 409, data: { error: 'Another run is already training. Stop it first.' } };
@@ -167,6 +168,13 @@ test('the live view ends when the engine stops, and says so when it is not runni
   await vi.waitFor(() => expect(subs.size).toBe(0));
   engine.ready = false;
   expect((await ask(port, 'GET', '/runs/r1/events', token)).status).toBe(503);
+  expect((await ask(port, 'GET', '/hello', token)).data).toEqual({ computer: 'Desk', ready: false });
+});
+
+test('while the engine starts, the phone hears that it is not running yet', async () => {
+  const { port, token, engine } = await paired();
+  engine.starting = true;
+  expect((await ask(port, 'GET', '/runs', token)).status).toBe(503);
   expect((await ask(port, 'GET', '/hello', token)).data).toEqual({ computer: 'Desk', ready: false });
 });
 

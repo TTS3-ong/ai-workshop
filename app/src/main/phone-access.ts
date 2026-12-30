@@ -18,6 +18,8 @@ const HEARTBEAT_MS = 10_000;
 /** A phone that fell asleep reads nothing: hang up instead of keeping everything for it. */
 const MAX_UNREAD_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 4096;
+/** While the engine starts, questions wait for it. Answer before the phone gives up and calls the computer unreachable. */
+const PATIENCE_MS = 8000;
 
 interface PairedPhone {
   id: string;
@@ -37,6 +39,7 @@ interface Stored {
 export interface PhoneAccessDeps {
   file: string;
   port?: number;
+  patienceMs?: number;
   computerName: string;
   request: (method: 'GET' | 'POST', path: string) => Promise<EngineResponse>;
   subscribe: (runId: string, send: (event: unknown) => void) => number;
@@ -116,6 +119,14 @@ export function createPhoneAccess(deps: PhoneAccessDeps) {
     stored = next;
   }
 
+  async function ask(path: string): Promise<EngineResponse> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<EngineResponse>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 503, data: { error: 'Engine is not running.' } }), deps.patienceMs ?? PATIENCE_MS);
+    });
+    return Promise.race([deps.request('GET', path), late]).finally(() => clearTimeout(timer));
+  }
+
   function endStreams(phoneId?: string): void {
     for (const [res, owner] of streams) if (phoneId === undefined || owner === phoneId) res.destroy();
   }
@@ -168,18 +179,18 @@ export function createPhoneAccess(deps: PhoneAccessDeps) {
     const phone = stored?.phones.find((p) => sameHash(p.tokenHash, given));
     if (!phone) return answer(res, 401, { error: 'This phone is not paired with the computer.' });
     if (method === 'GET' && url === '/hello') {
-      const engine = await deps.request('GET', '/health');
+      const engine = await ask('/health');
       return answer(res, 200, { computer: deps.computerName, ready: engine.status === 200 });
     }
 
     const run = /^\/runs(?:\/([A-Za-z0-9-]+)(?:\/([a-z]+))?)?$/.exec(url);
     const [, id, action] = run ?? [];
     if (run && method === 'GET' && action === undefined) {
-      const r = await deps.request('GET', url);
+      const r = await ask(url);
       return answer(res, r.status, r.data);
     }
     if (method === 'GET' && action === 'events') {
-      const r = await deps.request('GET', '/health');
+      const r = await ask('/health');
       return r.status === 200 ? stream(id, phone.id, res) : answer(res, r.status, r.data);
     }
     if (method === 'POST' && (action === 'start' || action === 'stop' || action === 'finish' || action === 'delete')) {
